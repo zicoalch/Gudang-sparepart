@@ -1210,13 +1210,14 @@ app.get('/api/history/export', requireAuth, requireAdmin, (req, res) => {
 
 app.get('/api/history', requireAuth, requireAdmin, (req, res) => {
   const date = req.query.date || '';
+  const kind = req.query.kind === 'in' || req.query.kind === 'out' ? req.query.kind : '';
   if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     // ringkasan harian: per barang — total masuk, total keluar, stok akhir hari
     const rows = db.prepare(`SELECT m.item_id, i.name AS item_name, i.fd_code,
         SUM(CASE WHEN m.kind='in' THEN m.qty ELSE 0 END) AS masuk,
         SUM(CASE WHEN m.kind='out' THEN m.qty ELSE 0 END) AS keluar,
         MAX(m.balance) AS _b
-      FROM moves m JOIN items i ON i.id = m.item_id WHERE m.date = ? GROUP BY m.item_id ORDER BY i.name`).all(date);
+      FROM moves m JOIN items i ON i.id = m.item_id WHERE m.date = ?${kind ? ' AND m.kind = ?' : ''} GROUP BY m.item_id ORDER BY i.name`).all(...(kind ? [date, kind] : [date]));
     // stok akhir hari = balance dari pergerakan terakhir hari itu per barang
     for (const r of rows) {
       const last = db.prepare('SELECT balance FROM moves WHERE item_id = ? AND date = ? ORDER BY id DESC LIMIT 1').get(r.item_id, date);
@@ -1231,9 +1232,9 @@ app.get('/api/history', requireAuth, requireAdmin, (req, res) => {
   // scroll di menu Riwayat (tanpa param = 60 pertama, sama seperti dulu).
   const page = Math.max(1, parseInt(req.query.page || '1', 10));
   const perPage = Math.min(100, Math.max(10, parseInt(req.query.perPage || '60', 10)));
-  const total = db.prepare(`SELECT COUNT(*) c FROM moves m JOIN items i ON i.id = m.item_id`).get().c;
+  const total = db.prepare(`SELECT COUNT(*) c FROM moves m JOIN items i ON i.id = m.item_id${kind ? ' WHERE m.kind = ?' : ''}`).get(...(kind ? [kind] : [])).c;
   const rows = db.prepare(`SELECT m.*, i.name AS item_name, i.fd_code FROM moves m
-    JOIN items i ON i.id = m.item_id ORDER BY m.id DESC LIMIT ? OFFSET ?`).all(perPage, (page - 1) * perPage);
+    JOIN items i ON i.id = m.item_id${kind ? ' WHERE m.kind = ?' : ''} ORDER BY m.id DESC LIMIT ? OFFSET ?`).all(...(kind ? [kind] : []), perPage, (page - 1) * perPage);
   ok(res, { mode: 'recent', rows, total, page, perPage, pages: Math.max(1, Math.ceil(total / perPage)) });
 });
 

@@ -18,6 +18,110 @@
 </head>
 <body>
 
+<!-- ============ IKON 3D (SVG, dipakai ulang via <use>) ============ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="g-blue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7dd3fc"/>
+      <stop offset="1" stop-color="#0284c7"/>
+    </linearGradient>
+  </defs>
+  <symbol id="ico-dash" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <rect x="10" y="10" width="12" height="12" rx="3" fill="#fff"/>
+    <rect x="26" y="10" width="12" height="12" rx="3" fill="#fff" opacity=".85"/>
+    <rect x="10" y="26" width="12" height="12" rx="3" fill="#fff" opacity=".85"/>
+    <rect x="26" y="26" width="12" height="12" rx="3" fill="#fff"/>
+  </symbol>
+  <symbol id="ico-stock" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <polygon points="24,9 37,16 24,23 11,16" fill="#fff"/>
+    <polygon points="24,20 37,27 24,34 11,27" fill="#fff" opacity=".85"/>
+    <polygon points="24,31 37,38 24,45 11,38" fill="#fff" opacity=".7"/>
+  </symbol>
+  <symbol id="ico-add" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <rect x="21" y="10" width="6" height="28" rx="3" fill="#fff"/>
+    <rect x="10" y="21" width="28" height="6" rx="3" fill="#fff"/>
+  </symbol>
+  <symbol id="ico-take" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <polygon points="24,7 32,16 16,16" fill="#fff"/>
+    <rect x="21" y="15" width="6" height="12" rx="2" fill="#fff"/>
+    <path d="M10 31 h28 v4 a4 4 0 0 1-4 4 H14 a4 4 0 0 1-4-4 z" fill="#fff"/>
+  </symbol>
+  <symbol id="ico-search" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <circle cx="21" cy="21" r="9" fill="none" stroke="#fff" stroke-width="5"/>
+    <line x1="28" y1="28" x2="37" y2="37" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="ico-loan" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <path d="M14 19 a11 11 0 0 1 19-4" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/>
+    <polygon points="33,10 36,18 28,17" fill="#fff"/>
+    <path d="M34 29 a11 11 0 0 1-19 4" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/>
+    <polygon points="15,38 12,30 20,31" fill="#fff"/>
+  </symbol>
+  <symbol id="ico-supplier" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <rect x="32" y="10" width="5" height="13" fill="#fff"/>
+    <polygon points="10,24 16,17 22,24 28,17 34,24 38,20 38,24" fill="#fff"/>
+    <rect x="10" y="24" width="28" height="14" rx="2" fill="#fff"/>
+    <rect x="15" y="29" width="5" height="5" fill="#0369a1"/>
+    <rect x="25" y="29" width="5" height="5" fill="#0369a1"/>
+  </symbol>
+  <symbol id="ico-so" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <rect x="13" y="10" width="22" height="30" rx="4" fill="#fff"/>
+    <rect x="20" y="7" width="8" height="7" rx="2" fill="#bae6fd"/>
+    <path d="M18 26 l5 5 9-11" fill="none" stroke="#0284c7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="ico-history" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <circle cx="24" cy="25" r="13" fill="none" stroke="#fff" stroke-width="4.5"/>
+    <line x1="24" y1="25" x2="24" y2="16" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/>
+    <line x1="24" y1="25" x2="31" y2="28" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="ico-user" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <circle cx="24" cy="17" r="7" fill="#fff"/>
+    <path d="M10 40 c0-8 6-12 14-12 s14 4 14 12 z" fill="#fff"/>
+  </symbol>
+  <symbol id="ico-download" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <rect x="21" y="11" width="6" height="12" rx="2" fill="#fff"/>
+    <polygon points="24,30 16,21 32,21" fill="#fff"/>
+    <path d="M10 33 h28 v3 a3 3 0 0 1-3 3 H13 a3 3 0 0 1-3-3 z" fill="#fff"/>
+  </symbol>
+  <symbol id="ico-upload" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <rect x="21" y="20" width="6" height="13" rx="2" fill="#fff"/>
+    <polygon points="24,11 32,20 16,20" fill="#fff"/>
+    <path d="M10 33 h28 v3 a3 3 0 0 1-3 3 H13 a3 3 0 0 1-3-3 z" fill="#fff"/>
+  </symbol>
+  <symbol id="ico-print" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <rect x="15" y="8" width="18" height="10" rx="1" fill="#bae6fd"/>
+    <rect x="10" y="18" width="28" height="13" rx="3" fill="#fff"/>
+    <rect x="15" y="29" width="18" height="10" rx="1" fill="#fff"/>
+    <line x1="19" y1="33" x2="29" y2="33" stroke="#0284c7" stroke-width="1.5"/>
+    <line x1="19" y1="36" x2="27" y2="36" stroke="#0284c7" stroke-width="1.5"/>
+  </symbol>
+  <symbol id="ico-camera" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <rect x="19" y="11" width="10" height="6" rx="2" fill="#fff"/>
+    <rect x="9" y="16" width="30" height="20" rx="5" fill="#fff"/>
+    <circle cx="24" cy="26" r="7" fill="#0284c7"/>
+    <circle cx="24" cy="26" r="3.5" fill="#bae6fd"/>
+  </symbol>
+  <symbol id="ico-image" viewBox="0 0 48 48">
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g-blue)" stroke="rgba(255,255,255,.45)" stroke-width="1"/>
+    <rect x="10" y="12" width="28" height="24" rx="4" fill="none" stroke="#fff" stroke-width="3.5"/>
+    <polygon points="12,32 20,22 26,29 30,24 38,32" fill="#fff"/>
+    <circle cx="29" cy="19" r="3" fill="#fff"/>
+  </symbol>
+</svg>
+
 <!-- ============ LAYAR LOGIN ============ -->
 <div id="view-login" class="login-wrap hidden">
   <div class="login-card">
@@ -56,14 +160,14 @@
     <div class="topbar-inner">
       <div class="brand"><div class="brand-img" role="img" aria-label="Prim-A"></div> <span>Gudang Sparepart</span></div>
       <nav class="topnav" id="topnav">
-        <button data-view="dashboard" class="active">▦ Dashboard</button>
-        <button data-view="inventory">🗂 Inventaris</button>
-        <button data-view="take">📤 Ambil</button>
-        <button data-view="loan">🤝 Pinjam</button>
-        <button data-view="supplier">🏭 Supplier</button>
-        <button data-view="so">📋 Stock Opname</button>
-        <button data-view="history">🕘 Riwayat</button>
-        <button data-view="account">👤 Akun</button>
+        <button data-view="dashboard" class="active"><svg class="ico"><use href="#ico-dash"/></svg> Dashboard</button>
+        <button data-view="inventory"><svg class="ico"><use href="#ico-stock"/></svg> Inventaris</button>
+        <button data-view="take"><svg class="ico"><use href="#ico-take"/></svg> Ambil</button>
+        <button data-view="loan"><svg class="ico"><use href="#ico-loan"/></svg> Pinjam</button>
+        <button data-view="supplier"><svg class="ico"><use href="#ico-supplier"/></svg> Supplier</button>
+        <button data-view="so"><svg class="ico"><use href="#ico-so"/></svg> Stock Opname</button>
+        <button data-view="history"><svg class="ico"><use href="#ico-history"/></svg> Riwayat</button>
+        <button data-view="account"><svg class="ico"><use href="#ico-user"/></svg> Akun</button>
       </nav>
       <div class="role-chip" id="role-chip">—</div>
     </div>
@@ -91,23 +195,23 @@
 
       <div class="menu-grid">
         <button class="menu-card" data-goto="inventory">
-          <span class="menu-ico">🗂</span><b>Stok Sparepart All</b><small>Lihat semua barang</small>
+          <span class="menu-ico"><svg class="ico"><use href="#ico-stock"/></svg></span><b>Stok Sparepart All</b><small>Lihat semua barang</small>
         </button>
         <button class="menu-card" data-goto="add" id="menu-add">
-          <span class="menu-ico">➕</span><b>Tambah Sparepart</b><small>Barang baru / impor Excel</small>
+          <span class="menu-ico"><svg class="ico"><use href="#ico-add"/></svg></span><b>Tambah Sparepart</b><small>Barang baru / impor Excel</small>
         </button>
         <button class="menu-card" data-goto="take">
-          <span class="menu-ico">📤</span><b>Pemakaian</b><small>Ambil sparepart</small>
+          <span class="menu-ico"><svg class="ico"><use href="#ico-take"/></svg></span><b>Pemakaian</b><small>Ambil sparepart</small>
         </button>
         <button class="menu-card" data-goto="photo-search">
-          <span class="menu-ico">🔍</span><b>Cari pakai Foto</b><small>Tidak tahu nama? Foto barangnya</small>
+          <span class="menu-ico"><svg class="ico"><use href="#ico-search"/></svg></span><b>Cari pakai Foto</b><small>Tidak tahu nama? Foto barangnya</small>
         </button>
       </div>
 
       <div id="dash-out-section">
         <h2>Sparepart keluar — <span id="out-date-label"></span></h2>
         <p class="muted">Total keluar hari itu: <b id="out-total">0</b> unit</p>
-        <p><button class="btn btn-small" id="btn-export-out">⬇ Ekspor Excel history hari ini</button></p>
+        <p><button class="btn btn-small" id="btn-export-out"><svg class="ico"><use href="#ico-download"/></svg> Ekspor Excel history hari ini</button></p>
         <div id="out-list" class="list"></div>
       </div>
     </section>
@@ -117,7 +221,7 @@
       <h2>Inventaris</h2>
       <div class="toolbar">
         <input id="inv-search" type="search" placeholder="Cari nama / barcode / kode FD / rak / box…">
-        <button class="btn btn-primary" id="btn-scan-inv">📷 Scan</button>
+        <button class="btn btn-primary" id="btn-scan-inv"><svg class="ico"><use href="#ico-camera"/></svg> Scan</button>
         <select id="inv-filter">
           <option value="all">Semua stok</option>
           <option value="low">Stok menipis</option>
@@ -125,10 +229,10 @@
         </select>
       </div>
       <div class="toolbar">
-        <button class="btn" id="btn-open-import">📥 Impor Excel</button>
-        <button class="btn" id="btn-add-from-inv">➕ Tambah Sparepart</button>
-        <button class="btn" id="btn-print-qr">🖨 Cetak QR</button>
-        <button class="btn" id="btn-photo-search-inv">🔍 Cari pakai Foto</button>
+        <button class="btn" id="btn-open-import"><svg class="ico"><use href="#ico-upload"/></svg> Impor Excel</button>
+        <button class="btn" id="btn-add-from-inv"><svg class="ico"><use href="#ico-add"/></svg> Tambah Sparepart</button>
+        <button class="btn" id="btn-print-qr"><svg class="ico"><use href="#ico-print"/></svg> Cetak QR</button>
+        <button class="btn" id="btn-photo-search-inv"><svg class="ico"><use href="#ico-search"/></svg> Cari pakai Foto</button>
         <span class="muted small" id="inv-count"></span>
       </div>
 
@@ -148,7 +252,7 @@
           <p class="muted small" id="import-status"></p>
         </div>
         <div id="import-report" class="hidden"></div>
-        <p><a href="/api/template" class="btn btn-small">⬇ Unduh template kosong</a>
+        <p><a href="/api/template" class="btn btn-small"><svg class="ico"><use href="#ico-download"/></svg> Unduh template kosong</a>
         <button class="btn btn-small" id="btn-import-cancel">Tutup</button></p>
       </div>
 
@@ -161,20 +265,20 @@
 
     <!-- CARI PAKAI FOTO -->
     <section id="view-photo-search" class="view hidden">
-      <h2>🔍 Cari pakai Foto</h2>
+      <h2><svg class="ico"><use href="#ico-search"/></svg> Cari pakai Foto</h2>
       <p class="muted">Tidak tahu nama sparepart-nya? Foto barangnya — aplikasi akan menampilkan barang yang paling mirip.</p>
       <p class="muted small" id="photo-search-note"></p>
       <div class="card">
         <div class="photo-box">
           <img id="query-photo-preview" class="hidden" alt="Foto yang dicari">
           <div class="photo-actions">
-            <label class="btn">📷 Foto barang <input type="file" id="query-photo-camera" accept="image/*" capture="environment" class="hidden"></label>
-            <label class="btn">🖼 Dari galeri <input type="file" id="query-photo-gallery" accept="image/*" class="hidden"></label>
+            <label class="btn"><svg class="ico"><use href="#ico-camera"/></svg> Foto barang <input type="file" id="query-photo-camera" accept="image/*" capture="environment" class="hidden"></label>
+            <label class="btn"><svg class="ico"><use href="#ico-image"/></svg> Dari galeri <input type="file" id="query-photo-gallery" accept="image/*" class="hidden"></label>
           </div>
           <p class="muted small">Foto dikecilkan otomatis sebelum dikirim.</p>
           <p id="query-photo-error" class="error hidden"></p>
         </div>
-        <button class="btn btn-primary btn-block" id="btn-run-photo-search" disabled>🔍 Cari barang yang mirip</button>
+        <button class="btn btn-primary btn-block" id="btn-run-photo-search" disabled><svg class="ico"><use href="#ico-search"/></svg> Cari barang yang mirip</button>
       </div>
       <div id="photo-results"></div>
       <p><button class="btn" id="btn-back-photo-search">‹ Kembali ke Dashboard</button></p>
@@ -187,8 +291,8 @@
         <div class="photo-box">
           <img id="add-photo-preview" class="hidden" alt="Foto sparepart">
           <div class="photo-actions">
-            <label class="btn">📷 Ambil foto <input type="file" id="add-photo-camera" accept="image/*" capture="environment" class="hidden"></label>
-            <label class="btn">🖼 Dari galeri <input type="file" id="add-photo-gallery" accept="image/*" class="hidden"></label>
+            <label class="btn"><svg class="ico"><use href="#ico-camera"/></svg> Ambil foto <input type="file" id="add-photo-camera" accept="image/*" capture="environment" class="hidden"></label>
+            <label class="btn"><svg class="ico"><use href="#ico-image"/></svg> Dari galeri <input type="file" id="add-photo-gallery" accept="image/*" class="hidden"></label>
             <button type="button" class="btn hidden" id="btn-photo-remove">Hapus foto</button>
           </div>
           <p class="muted small">Foto dikecilkan otomatis (maks 1024px, ~500 KB).</p>
@@ -205,7 +309,7 @@
         <label>Barcode
           <span class="input-row">
             <input id="add-barcode" placeholder="Scan / ketik barcode" autocomplete="off">
-            <button type="button" class="btn btn-primary" id="btn-scan-add">📷 Scan</button>
+            <button type="button" class="btn btn-primary" id="btn-scan-add"><svg class="ico"><use href="#ico-camera"/></svg> Scan</button>
           </span>
         </label>
         <div class="grid2">
@@ -249,7 +353,7 @@
         <label>Kode FD / Barcode / Nama
           <span class="input-row">
             <input id="take-code" placeholder="Ketik kode FD, barcode, atau nama barang lalu Enter" autocomplete="off">
-            <button type="button" class="btn btn-primary" id="btn-scan-take">📷 Scan</button>
+            <button type="button" class="btn btn-primary" id="btn-scan-take"><svg class="ico"><use href="#ico-camera"/></svg> Scan</button>
           </span>
         </label>
         <div id="take-suggestions" class="hidden"></div>
@@ -279,7 +383,7 @@
 
     <!-- PEMINJAMAN TOOLS -->
     <section id="view-loan" class="view hidden">
-      <h2>🤝 Peminjaman Tools</h2>
+      <h2><svg class="ico"><use href="#ico-loan"/></svg> Peminjaman Tools</h2>
       <p class="muted">Pinjam tools maksimal <b>2 hari</b> — setelah itu diingatkan sampai dikembalikan. Foto bukti pengembalian wajib.</p>
 
       <div id="loan-alert" class="warn-box hidden"></div>
@@ -289,7 +393,7 @@
         <p class="muted small">Tools diinput manual berdasarkan nama saja — tanpa kode. Pilih dari daftar saat meminjam.</p>
         <span class="input-row" id="tool-add-row">
           <input id="tool-name" placeholder="Nama tools baru, mis. Kunci Pas 14" autocomplete="off">
-          <button type="button" class="btn btn-primary" id="btn-add-tool">➕ Tambah Tools</button>
+          <button type="button" class="btn btn-primary" id="btn-add-tool"><svg class="ico"><use href="#ico-add"/></svg> Tambah Tools</button>
         </span>
         <p id="tool-error" class="error hidden"></p>
         <div id="tool-list" class="list"></div>
@@ -323,8 +427,8 @@
         <div class="photo-box">
           <img id="return-photo-preview" class="hidden" alt="Foto bukti pengembalian">
           <div class="photo-actions">
-            <label class="btn">📷 Foto bukti <input type="file" id="return-photo-camera" accept="image/*" capture="environment" class="hidden"></label>
-            <label class="btn">🖼 Dari galeri <input type="file" id="return-photo-gallery" accept="image/*" class="hidden"></label>
+            <label class="btn"><svg class="ico"><use href="#ico-camera"/></svg> Foto bukti <input type="file" id="return-photo-camera" accept="image/*" capture="environment" class="hidden"></label>
+            <label class="btn"><svg class="ico"><use href="#ico-image"/></svg> Dari galeri <input type="file" id="return-photo-gallery" accept="image/*" class="hidden"></label>
             <button type="button" class="btn hidden" id="btn-return-photo-remove">Hapus foto</button>
           </div>
           <p class="muted small">Foto bukti wajib — tombol simpan aktif setelah foto dipilih. Foto dikecilkan otomatis (maks 1024px, ~500 KB).</p>
@@ -351,7 +455,7 @@
 
     <!-- PEMINJAMAN DIBAWA SUPPLIER (KHUSUS ADMIN) -->
     <section id="view-supplier" class="view hidden">
-      <h2>🏭 Peminjaman Supplier</h2>
+      <h2><svg class="ico"><use href="#ico-supplier"/></svg> Peminjaman Supplier</h2>
       <p class="muted">Part dibawa supplier untuk <b>contoh</b> atau <b>service</b> — diingatkan bila belum kembali melewati batas hari di bawah. Foto bukti pengembalian wajib. Stok berkurang selama dibawa (kecuali part non-stok).</p>
 
       <div id="supplier-alert" class="warn-box hidden"></div>
@@ -372,7 +476,7 @@
         <label>Kode FD / Barcode
           <span class="input-row">
             <input id="supplier-code" placeholder="Ketik kode FD / barcode lalu Enter" autocomplete="off">
-            <button type="button" class="btn btn-primary" id="btn-scan-supplier">📷 Scan</button>
+            <button type="button" class="btn btn-primary" id="btn-scan-supplier"><svg class="ico"><use href="#ico-camera"/></svg> Scan</button>
           </span>
         </label>
         <div id="supplier-item" class="hidden"></div>
@@ -407,8 +511,8 @@
         <div class="photo-box">
           <img id="return-supplier-photo-preview" class="hidden" alt="Foto bukti pengembalian">
           <div class="photo-actions">
-            <label class="btn">📷 Foto bukti <input type="file" id="return-supplier-photo-camera" accept="image/*" capture="environment" class="hidden"></label>
-            <label class="btn">🖼 Dari galeri <input type="file" id="return-supplier-photo-gallery" accept="image/*" class="hidden"></label>
+            <label class="btn"><svg class="ico"><use href="#ico-camera"/></svg> Foto bukti <input type="file" id="return-supplier-photo-camera" accept="image/*" capture="environment" class="hidden"></label>
+            <label class="btn"><svg class="ico"><use href="#ico-image"/></svg> Dari galeri <input type="file" id="return-supplier-photo-gallery" accept="image/*" class="hidden"></label>
             <button type="button" class="btn hidden" id="btn-return-supplier-photo-remove">Hapus foto</button>
           </div>
           <p class="muted small">Foto bukti wajib — tombol simpan aktif setelah foto dipilih. Foto dikecilkan otomatis (maks 1024px, ~500 KB).</p>
@@ -436,19 +540,19 @@
 
     <!-- STOCK OPNAME -->
     <section id="view-so" class="view hidden">
-      <h2>📋 Stock Opname (SO)</h2>
+      <h2><svg class="ico"><use href="#ico-so"/></svg> Stock Opname (SO)</h2>
       <p class="muted">Hitung stok fisik di rak, lalu catat jumlahnya di sini. Aplikasi membandingkan jumlah hitunganmu dengan stok di sistem.</p>
       <div class="date-row">
         <label for="so-date">Tanggal</label>
         <input type="date" id="so-date">
-        <button class="btn" id="btn-export-so">⬇ Ekspor Excel</button>
+        <button class="btn" id="btn-export-so"><svg class="ico"><use href="#ico-download"/></svg> Ekspor Excel</button>
       </div>
       <div class="card form">
         <label>Kode FD / Barcode / Nama
           <span class="input-row">
             <input id="so-code" placeholder="Ketik kode FD, barcode, atau nama barang lalu Enter" autocomplete="off">
-            <button type="button" class="btn" id="btn-lookup-so">🔍 Cari</button>
-            <button type="button" class="btn btn-primary" id="btn-scan-so">📷 Scan</button>
+            <button type="button" class="btn" id="btn-lookup-so"><svg class="ico"><use href="#ico-search"/></svg> Cari</button>
+            <button type="button" class="btn btn-primary" id="btn-scan-so"><svg class="ico"><use href="#ico-camera"/></svg> Scan</button>
           </span>
         </label>
         <div id="so-suggestions" class="hidden"></div>
@@ -472,7 +576,12 @@
         <label for="hist-date">Tanggal (kosongkan untuk riwayat terbaru)</label>
         <input type="date" id="hist-date">
         <button class="btn" id="btn-hist-clear">Tampilkan terbaru</button>
-        <button class="btn" id="btn-export-history">⬇ Ekspor Excel</button>
+        <button class="btn" id="btn-export-history"><svg class="ico"><use href="#ico-download"/></svg> Ekspor Excel</button>
+      </div>
+      <div class="filter-row" role="group" aria-label="Filter riwayat">
+        <button class="btn filter-btn active" data-kind="all">Semua</button>
+        <button class="btn filter-btn" data-kind="out">Barang Keluar</button>
+        <button class="btn filter-btn" data-kind="in">Barang Masuk</button>
       </div>
       <div id="hist-content"></div>
       <div id="hist-sentinel" class="sentinel"></div>
@@ -519,7 +628,7 @@
       <div class="card">
         <h3>📱 Aplikasi di HP</h3>
         <p class="muted small">Pasang aplikasi ini di layar utama HP supaya terbuka fullscreen seperti aplikasi biasa.</p>
-        <button class="btn btn-primary" id="btn-install">⬇ Pasang sebagai aplikasi</button>
+        <button class="btn btn-primary" id="btn-install"><svg class="ico"><use href="#ico-download"/></svg> Pasang sebagai aplikasi</button>
         <div id="install-guide" class="hidden">
           <p><b>Android (Chrome):</b> ketuk titik tiga (⋮) di kanan atas → "Tambahkan ke Layar utama" → Tambahkan.</p>
           <p><b>iPhone (Safari):</b> ketuk tombol Bagikan → "Tambah ke Layar Utama".</p>
@@ -533,7 +642,7 @@
           <label>Username baru <input id="new-user-name" placeholder="contoh: budi" autocomplete="off"></label>
           <label>Password <input id="new-user-pw" type="password" placeholder="Minimal 4 karakter" autocomplete="new-password"></label>
         </div>
-        <button class="btn btn-primary" id="btn-create-user">➕ Buat akun User</button>
+        <button class="btn btn-primary" id="btn-create-user"><svg class="ico"><use href="#ico-add"/></svg> Buat akun User</button>
         <div id="user-list" class="list"></div>
       </div>
     </section>

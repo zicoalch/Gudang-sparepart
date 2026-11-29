@@ -1750,6 +1750,12 @@ $('#btn-export-history').addEventListener('click', () => {
   downloadHistoryExport($('#hist-date').value || '');
 });
 $('#hist-date').addEventListener('change', loadHistory);
+let histKind = 'all';
+$$('.filter-btn').forEach((b) => b.addEventListener('click', () => {
+  histKind = b.dataset.kind;
+  $$('.filter-btn').forEach((x) => x.classList.toggle('active', x === b));
+  loadHistory();
+}));
 function ensureHistList() {
   let list = $('#hist-list');
   if (!list) {
@@ -1767,7 +1773,7 @@ const histInfinite = createInfiniteList({
   emptyText: 'Belum ada pergerakan.',
   endText: 'Semua riwayat sudah ditampilkan.',
   fetchPage: async (page) => {
-    const r = await api('/api/history?page=' + page + '&perPage=60');
+    const r = await api('/api/history?page=' + page + '&perPage=60' + (histKind !== 'all' ? '&kind=' + histKind : ''));
     return { rows: r.rows, pages: r.pages };
   },
   render: (rows) => {
@@ -1789,7 +1795,7 @@ async function loadHistory() {
     histInfinite.setVisible(false);
     box.innerHTML = '<p class="muted">Memuat…</p>';
     try {
-      const r = await api('/api/history?date=' + date);
+      const r = await api('/api/history?date=' + date + (histKind !== 'all' ? '&kind=' + histKind : ''));
       if (!r.rows.length) { box.innerHTML = '<p class="muted">Tidak ada pergerakan pada ' + fmtDateID(date) + '.</p>'; return; }
       let html = '<p>Total masuk: <b>' + fmt(r.totalMasuk) + '</b> • Total keluar: <b>' + fmt(r.totalKeluar) + '</b></p>';
       html += '<div class="list">' + r.rows.map((x) => `

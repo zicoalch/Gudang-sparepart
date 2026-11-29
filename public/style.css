@@ -76,6 +76,9 @@ label small { font-weight: 400; color: var(--muted); }
   padding: 8px 10px; border-radius: 999px; white-space: nowrap; font-weight: 600; font-size: 14px;
 }
 .topnav button.active { background: linear-gradient(180deg, #38bdf8, var(--accent)); color: #fff; box-shadow: 0 3px 8px rgba(2,132,199,.4); }
+.topnav .ico { width: 18px; height: 18px; vertical-align: -3px; }
+.btn .ico { width: 18px; height: 18px; vertical-align: -3px; }
+h2 .ico { width: 24px; height: 24px; vertical-align: -4px; }
 .role-chip {
   font-size: 12px; font-weight: 700; white-space: nowrap;
   background: var(--accent-soft); color: var(--accent-strong);
@@ -111,7 +114,8 @@ label small { font-weight: 400; color: var(--muted); }
   transition: transform .12s ease, box-shadow .12s ease;
 }
 .menu-card:active { background: var(--accent-soft); transform: translateY(2px); box-shadow: 0 1px 0 var(--border), 0 4px 8px rgba(2,132,199,.12); }
-.menu-ico { display: block; font-size: 30px; }
+.menu-ico { display: block; }
+.menu-ico .ico { width: 42px; height: 42px; filter: drop-shadow(0 5px 8px rgba(2,132,199,.35)); }
 .menu-card b { display: block; margin-top: 6px; font-size: 14px; }
 .menu-card small { color: var(--muted); font-size: 12px; }
 
@@ -146,6 +150,9 @@ label small { font-weight: 400; color: var(--muted); }
 .toolbar { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; align-items: center; }
 .toolbar input[type=search] { flex: 1; min-width: 180px; margin: 0; }
 .toolbar select { width: auto; margin: 0; }
+/* filter riwayat: Semua / Barang Keluar / Barang Masuk */
+.filter-row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.filter-btn.active { background: linear-gradient(180deg, #38bdf8, var(--accent)); border-color: #0369a1; color: #fff; box-shadow: 0 3px 0 #075985, 0 6px 12px rgba(2,132,199,.3); }
 /* infinite scroll — sentinel pemicu muat halaman berikut + status ujung daftar */
 .sentinel { min-height: 1px; }
 .scroll-status { text-align: center; }
