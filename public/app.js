@@ -90,7 +90,7 @@ function showView(name) {
   if (name === 'take') loadTakeRecent();
   if (name === 'loan') loadLoans();
   if (name === 'supplier') loadSupplierLoans();
-  if (name === 'so') loadSo();
+  if (name === 'so') { setSoTab('form'); loadSo(); }
   if (name === 'history') loadHistory();
   if (name === 'account') loadAccount();
   if (name === 'photo-search') loadPhotoSearchNote();
@@ -154,6 +154,7 @@ function enterApp(me) {
   $('#app').classList.remove('hidden');
   $('#role-chip').textContent = me.username + ' · ' + (IS_ADMIN ? 'Admin' : 'User');
   $('#menu-add').style.display = IS_ADMIN ? '' : 'none';
+  $('#menu-so').style.display = IS_ADMIN ? '' : 'none';
   $('#btn-add-from-inv').style.display = IS_ADMIN ? '' : 'none';
   $('#btn-open-import').style.display = IS_ADMIN ? '' : 'none';
   $$('#topnav button[data-view="so"]').forEach((b) => { b.style.display = IS_ADMIN ? '' : 'none'; });
@@ -1703,6 +1704,18 @@ $('#btn-save-so').addEventListener('click', async () => {
   btn.disabled = false;
 });
 $('#so-date').addEventListener('change', loadSo);
+let soTab = 'form';
+function setSoTab(tab) {
+  soTab = tab;
+  $('#so-form-section').classList.toggle('hidden', tab !== 'form');
+  $('#so-notes-section').classList.toggle('hidden', tab !== 'notes');
+  $$('#so-tabs .filter-btn').forEach((b) => b.classList.toggle('active', b.dataset.soTab === tab));
+  if (tab === 'notes') loadSo();
+}
+$('#so-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-so-tab]');
+  if (b) setSoTab(b.dataset.soTab);
+});
 $('#btn-export-so').addEventListener('click', () => {
   const date = $('#so-date').value || localDate();
   const a = document.createElement('a');

@@ -203,6 +203,9 @@
         <button class="menu-card" data-goto="take">
           <span class="menu-ico"><svg class="ico"><use href="#ico-take"/></svg></span><b>Pemakaian</b><small>Ambil sparepart</small>
         </button>
+        <button class="menu-card" data-goto="so" id="menu-so">
+          <span class="menu-ico"><svg class="ico"><use href="#ico-so"/></svg></span><b>Stock Opname</b><small>Cek &amp; sesuaikan stok</small>
+        </button>
         <button class="menu-card" data-goto="photo-search">
           <span class="menu-ico"><svg class="ico"><use href="#ico-search"/></svg></span><b>Cari pakai Foto</b><small>Tidak tahu nama? Foto barangnya</small>
         </button>
@@ -547,6 +550,11 @@
         <input type="date" id="so-date">
         <button class="btn" id="btn-export-so"><svg class="ico"><use href="#ico-download"/></svg> Ekspor Excel</button>
       </div>
+      <div class="filter-row" id="so-tabs" role="group" aria-label="Menu Stock Opname">
+        <button type="button" class="btn filter-btn active" data-so-tab="form">Buat SO</button>
+        <button type="button" class="btn filter-btn" data-so-tab="notes">Catatan SO</button>
+      </div>
+      <div id="so-form-section">
       <div class="card form">
         <label>Kode FD / Barcode / Nama
           <span class="input-row">
@@ -565,8 +573,11 @@
         </div>
         <p id="so-error" class="error hidden"></p>
       </div>
+      </div>
+      <div id="so-notes-section" class="hidden">
       <h3>Catatan SO — <span id="so-date-label"></span></h3>
       <div id="so-list" class="list"></div>
+      </div>
     </section>
 
     <!-- RIWAYAT -->
