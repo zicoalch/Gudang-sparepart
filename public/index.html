@@ -229,6 +229,7 @@
           <option value="low">Stok menipis</option>
           <option value="out">Stok habis</option>
         </select>
+        <button class="btn hidden" id="btn-inv-incomplete">Belum lengkap (<span id="inv-incomplete-count">0</span>)</button>
       </div>
       <div class="toolbar">
         <button class="btn" id="btn-open-import"><svg class="ico"><use href="#ico-upload"/></svg> Impor Excel</button>
@@ -332,7 +333,7 @@
         </label>
         <div class="grid2">
           <label>Stok awal *
-            <input id="add-stock" type="number" min="0" value="0" required>
+            <input id="add-stock" type="number" min="0" step="any" value="0" required>
           </label>
           <label>Satuan
             <input id="add-unit" value="PCS" autocomplete="off">
@@ -379,7 +380,7 @@
         <div id="take-fields" class="hidden">
           <div class="grid2">
             <label>Jumlah *
-              <input id="take-qty" type="number" min="1" value="1" required>
+              <input id="take-qty" type="number" min="1" step="any" value="1" required>
             </label>
             <label>Mesin
               <input id="take-machine" placeholder="BLOWMOULD" autocomplete="off">
@@ -592,7 +593,7 @@
             <div id="so-item" class="hidden"></div>
             <div id="so-fields" class="hidden">
               <label>Jumlah SO (hasil hitung fisik) *
-                <input id="so-counted" type="number" min="0" step="1" placeholder="Contoh: 15" required>
+                <input id="so-counted" type="number" min="0" step="any" placeholder="Contoh: 15" required>
               </label>
               <button class="btn btn-primary btn-block" id="btn-save-so">💾 Simpan SO</button>
             </div>

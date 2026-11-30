@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS items (
   name TEXT NOT NULL,
   barcode TEXT DEFAULT '',
   fd_code TEXT DEFAULT '',
-  stock INTEGER NOT NULL DEFAULT 0,
+  stock REAL NOT NULL DEFAULT 0,
   rack TEXT DEFAULT '',
   unit TEXT DEFAULT 'PCS',
   shelf TEXT DEFAULT '',
@@ -57,8 +57,8 @@ CREATE TABLE IF NOT EXISTS moves (
   item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   date TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('in','out','adjust')),
-  qty INTEGER NOT NULL,
-  balance INTEGER NOT NULL,
+  qty REAL NOT NULL,
+  balance REAL NOT NULL,
   machine TEXT DEFAULT '',
   taken_by TEXT DEFAULT '',
   note TEXT DEFAULT '',
@@ -70,9 +70,9 @@ CREATE TABLE IF NOT EXISTS so_records (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   date TEXT NOT NULL,
-  counted INTEGER NOT NULL,
-  system_stock INTEGER NOT NULL,
-  diff INTEGER NOT NULL,
+  counted REAL NOT NULL,
+  system_stock REAL NOT NULL,
+  diff REAL NOT NULL,
   username TEXT DEFAULT '',
   adjusted INTEGER NOT NULL DEFAULT 0,
   note TEXT DEFAULT '',
@@ -244,6 +244,99 @@ for (const col of ['photo_hash TEXT DEFAULT \'\'', 'photo_hist TEXT DEFAULT \'\'
 // loans-nya masih item_id tidak gagal saat blok CREATE TABLE di atas jalan.
 db.exec('CREATE INDEX IF NOT EXISTS idx_loans_tool ON loans(tool_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_loans_status ON loans(status, due_at)');
+
+// migrasi v29-desimal: stok boleh pecahan (6.5 MTR — data SAP) — items.stock,
+// moves.qty/balance, so_records.counted/system_stock/diff dari INTEGER ke REAL.
+// SQLite tidak bisa ALTER COLUMN type: rebuild tabel (baru → salin data → drop
+// lama → rename), lalu buat ulang indeksnya DI SINI (bukan di blok skema —
+// pelajaran insiden v24). Deteksi via pragma_table_info; DB yang sudah REAL
+// dilewati. Data TIDAK berubah nilainya (INTEGER lama tetap tersimpan utuh).
+{
+  const needReal = (table, col) => {
+    const row = db.prepare(`SELECT type FROM pragma_table_info('${table}') WHERE name = ?`).get(col);
+    return row && String(row.type).toUpperCase() === 'INTEGER';
+  };
+  const rebuild = (table, createNewSql, indexSqls) => {
+    const cols = db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all().map((r) => r.name);
+    const colList = cols.join(', ');
+    // PENTING: matikan foreign_keys SELAMA rebuild (di luar transaksi —
+    // PRAGMA ini no-op di dalam transaksi). Kalau tidak, DROP TABLE items
+    // menjalankan DELETE implisit yang memicu ON DELETE CASCADE dan
+    // MENGHAPUS seluruh moves + so_records (terbukti di tes migrasi v29).
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(createNewSql);
+      db.exec(`INSERT INTO ${table}_new (${colList}) SELECT ${colList} FROM ${table}`);
+      db.exec(`DROP TABLE ${table}`);
+      db.exec(`ALTER TABLE ${table}_new RENAME TO ${table}`);
+      for (const ix of indexSqls) db.exec(ix);
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} db.exec('PRAGMA foreign_keys = ON'); throw e; }
+    db.exec('PRAGMA foreign_keys = ON');
+  };
+  if (needReal('items', 'stock')) {
+    rebuild('items', `CREATE TABLE items_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      barcode TEXT DEFAULT '',
+      fd_code TEXT DEFAULT '',
+      stock REAL NOT NULL DEFAULT 0,
+      rack TEXT DEFAULT '',
+      unit TEXT DEFAULT 'PCS',
+      shelf TEXT DEFAULT '',
+      jolly_box TEXT DEFAULT '',
+      category TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      photo TEXT DEFAULT '',
+      photo_hash TEXT DEFAULT '',
+      photo_hist TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`, [
+      'CREATE INDEX IF NOT EXISTS idx_items_fd ON items(fd_code)',
+      'CREATE INDEX IF NOT EXISTS idx_items_barcode ON items(barcode)',
+      'CREATE INDEX IF NOT EXISTS idx_items_name ON items(name)',
+    ]);
+  }
+  if (needReal('moves', 'qty') || needReal('moves', 'balance')) {
+    rebuild('moves', `CREATE TABLE moves_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+      date TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('in','out','adjust')),
+      qty REAL NOT NULL,
+      balance REAL NOT NULL,
+      machine TEXT DEFAULT '',
+      taken_by TEXT DEFAULT '',
+      note TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      created_by TEXT DEFAULT ''
+    )`, [
+      'CREATE INDEX IF NOT EXISTS idx_moves_item ON moves(item_id, date, id)',
+      'CREATE INDEX IF NOT EXISTS idx_moves_date ON moves(date, id)',
+    ]);
+  }
+  if (needReal('so_records', 'counted') || needReal('so_records', 'system_stock') || needReal('so_records', 'diff')) {
+    rebuild('so_records', `CREATE TABLE so_records_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+      date TEXT NOT NULL,
+      counted REAL NOT NULL,
+      system_stock REAL NOT NULL,
+      diff REAL NOT NULL,
+      username TEXT DEFAULT '',
+      adjusted INTEGER NOT NULL DEFAULT 0,
+      note TEXT DEFAULT '',
+      session_id INTEGER,
+      created_at TEXT NOT NULL
+    )`, [
+      'CREATE INDEX IF NOT EXISTS idx_so_date ON so_records(date, id)',
+      'CREATE INDEX IF NOT EXISTS idx_so_item ON so_records(item_id, date)',
+      'CREATE INDEX IF NOT EXISTS idx_so_session ON so_records(session_id, id)',
+    ]);
+  }
+}
 
 // ---------- helpers ----------
 const LOW_STOCK = 5; // stok <= 5 (dan > 0) dianggap menipis
@@ -533,7 +626,7 @@ function itemRow(r) {
 
 app.get('/api/items', requireAuth, (req, res) => {
   const q = cleanStr(req.query.search || '');
-  const filter = req.query.filter || 'all'; // all | low | out
+  const filter = req.query.filter || 'all'; // all | low | out | incomplete
   const page = Math.max(1, parseInt(req.query.page || '1', 10));
   const perPage = Math.min(100, Math.max(10, parseInt(req.query.perPage || '50', 10)));
   const where = [];
@@ -543,12 +636,19 @@ app.get('/api/items', requireAuth, (req, res) => {
     const like = '%' + q + '%';
     params.push(like, like, like, like, like);
   }
+  // v29: barang belum lengkap = No Rak kosong/"-" ATAU Kategori Mesin kosong/"-".
+  // Dihitung dari data (bukan flag tersimpan) — merah hilang otomatis saat terisi.
+  const INCOMPLETE_SQL = "(rack IS NULL OR TRIM(rack) = '' OR TRIM(rack) = '-' OR category IS NULL OR TRIM(category) = '' OR TRIM(category) = '-')";
+  // jumlah chip "Belum lengkap (N)" = TOTAL global (abaikan pencarian) —
+  // chip adalah pengingat berapa barang masih butuh dilengkapi.
+  const incomplete = db.prepare('SELECT COUNT(*) c FROM items WHERE ' + INCOMPLETE_SQL).get().c;
   if (filter === 'low') where.push('stock > 0 AND stock <= ' + LOW_STOCK);
   if (filter === 'out') where.push('stock <= 0');
+  if (filter === 'incomplete') where.push(INCOMPLETE_SQL);
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const total = db.prepare('SELECT COUNT(*) c FROM items ' + w).get(...params).c;
   const rows = db.prepare(`SELECT * FROM items ${w} ORDER BY name ASC LIMIT ? OFFSET ?`).all(...params, perPage, (page - 1) * perPage);
-  ok(res, { items: rows.map(itemRow), total, page, perPage, pages: Math.max(1, Math.ceil(total / perPage)) });
+  ok(res, { items: rows.map(itemRow), total, incomplete, page, perPage, pages: Math.max(1, Math.ceil(total / perPage)) });
 });
 
 app.get('/api/items/lookup', requireAuth, (req, res) => {
@@ -589,7 +689,7 @@ app.get('/api/items/:id', requireAuth, (req, res) => {
 function validateItemInput(b) {
   const name = upperName(b.name);
   if (!name) return { error: 'Nama sparepart wajib diisi.' };
-  const stock = parseInt(b.stock, 10);
+  const stock = parseQty(b.stock);
   if (isNaN(stock) || stock < 0) return { error: 'Stok harus angka 0 atau lebih.' };
   let photo = '';
   if (b.photo) {
@@ -658,14 +758,14 @@ app.delete('/api/items/:id', requireAuth, requireAdmin, (req, res) => {
 // atur stok manual (masuk/keluar) — Admin saja
 app.post('/api/items/:id/adjust', requireAuth, requireAdmin, (req, res) => {
   const id = parseInt(req.params.id, 10);
-  const qty = parseInt(req.body.qty, 10);
+  const qty = parseQty(req.body.qty);
   const kind = req.body.kind === 'out' ? 'out' : 'in';
   const note = upperName(req.body.note) || (kind === 'in' ? 'Stok masuk' : 'Stok keluar');
   if (isNaN(qty) || qty <= 0) return fail(res, 400, 'Jumlah harus angka lebih dari 0.');
   const r = withTx(() => {
     const row = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
     if (!row) return { error: 'Barang tidak ditemukan.' };
-    const next = kind === 'in' ? row.stock + qty : row.stock - qty;
+    const next = kind === 'in' ? round3(row.stock + qty) : round3(row.stock - qty);
     if (next < 0) return { error: 'Stok tidak cukup. Sisa ' + row.stock + ', diminta ' + qty + '.' };
     db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(next, nowIso(), id);
     db.prepare(`INSERT INTO moves (item_id, date, kind, qty, balance, machine, taken_by, note, created_at)
@@ -679,7 +779,7 @@ app.post('/api/items/:id/adjust', requireAuth, requireAdmin, (req, res) => {
 // ---------- pengambilan (Ambil) — semua peran yang login boleh ----------
 app.post('/api/take', requireAuth, (req, res) => {
   const itemId = parseInt(req.body.itemId, 10);
-  const qty = parseInt(req.body.qty, 10);
+  const qty = parseQty(req.body.qty);
   const machine = upperName(req.body.machine);
   const takenBy = upperName(req.body.takenBy);
   if (isNaN(itemId)) return fail(res, 400, 'Barang belum dipilih.');
@@ -689,7 +789,7 @@ app.post('/api/take', requireAuth, (req, res) => {
     const row = db.prepare('SELECT * FROM items WHERE id = ?').get(itemId);
     if (!row) return { error: 'Barang tidak ditemukan.' };
     if (row.stock < qty) return { error: 'Stok tidak cukup. Sisa ' + row.stock + ', diminta ' + qty + '.' };
-    const next = row.stock - qty;
+    const next = round3(row.stock - qty);
     db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(next, nowIso(), itemId);
     db.prepare(`INSERT INTO moves (item_id, date, kind, qty, balance, machine, taken_by, note, created_at, created_by)
       VALUES (?,?,?,?,?,?,?,?,?,?)`).run(itemId, todayLocal(), 'out', qty, next, machine, takenBy, 'Pengambilan', nowIso(), req.account.username);
@@ -762,7 +862,7 @@ app.delete('/api/takes/:id', requireAuth, requireAdmin, (req, res) => {
     if (row.kind !== 'out' || row.note !== 'Pengambilan') return { error: 'Catatan ini bukan catatan pengambilan, tidak bisa dihapus dari sini.', status: 400 };
     const item = db.prepare('SELECT * FROM items WHERE id = ?').get(row.item_id);
     if (!item) return { error: 'Barang tidak ditemukan.', status: 404 };
-    const next = item.stock + row.qty;
+    const next = round3(item.stock + row.qty);
     db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(next, nowIso(), row.item_id);
     db.prepare('DELETE FROM moves WHERE id = ?').run(id);
     // saldo (Sisa) pergerakan sesudahnya ikut bergeser sebesar qty yang dikembalikan,
@@ -780,7 +880,7 @@ app.delete('/api/takes/:id', requireAuth, requireAdmin, (req, res) => {
 // asli tetap (UPDATE pada baris moves itu, bukan hapus + buat baru).
 app.put('/api/takes/:id', requireAuth, requireAdmin, (req, res) => {
   const id = parseInt(req.params.id, 10);
-  const qty = parseInt(req.body.qty, 10);
+  const qty = parseQty(req.body.qty);
   const takenBy = upperName(req.body.taken_by);
   const machine = upperName(req.body.machine);
   if (isNaN(qty) || qty <= 0) return fail(res, 400, 'Jumlah harus angka lebih dari 0.');
@@ -791,9 +891,9 @@ app.put('/api/takes/:id', requireAuth, requireAdmin, (req, res) => {
     if (row.kind !== 'out' || row.note !== 'Pengambilan') return { error: 'Catatan ini bukan catatan pengambilan, tidak bisa diubah dari sini.', status: 400 };
     const item = db.prepare('SELECT * FROM items WHERE id = ?').get(row.item_id);
     if (!item) return { error: 'Barang tidak ditemukan.', status: 404 };
-    const delta = row.qty - qty; // >0: qty mengecil -> stok bertambah; <0: qty membesar -> stok berkurang
+    const delta = round3(row.qty - qty); // >0: qty mengecil -> stok bertambah; <0: qty membesar -> stok berkurang
     if (delta < 0 && item.stock < -delta) return { error: 'Stok tidak cukup. Sisa ' + item.stock + ', tambahan ' + (-delta) + ' melebihi stok.', status: 400 };
-    const next = item.stock + delta;
+    const next = round3(item.stock + delta);
     if (delta !== 0) {
       db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(next, nowIso(), row.item_id);
       db.prepare('UPDATE moves SET balance = balance + ? WHERE item_id = ? AND id > ?').run(delta, row.item_id, id);
@@ -1219,14 +1319,14 @@ app.post('/api/so/sessions/:id/delete', requireAuth, requireAdmin, (req, res) =>
 app.post('/api/so/:id/edit', requireAuth, requireAdmin, (req, res) => {
   const id = parseInt(req.params.id, 10);
   const countedRaw = req.body.counted;
-  const counted = typeof countedRaw === 'number' ? countedRaw : Number(String(countedRaw == null ? '' : countedRaw).trim());
-  if (countedRaw === undefined || countedRaw === null || String(countedRaw).trim() === '' || !Number.isInteger(counted) || counted < 0) {
-    return fail(res, 400, 'Jumlah SO harus angka bulat 0 atau lebih.');
+  const counted = parseQty(countedRaw);
+  if (countedRaw === undefined || countedRaw === null || String(countedRaw).trim() === '' || isNaN(counted) || counted < 0) {
+    return fail(res, 400, 'Jumlah SO harus angka 0 atau lebih.');
   }
   const rec = db.prepare('SELECT * FROM so_records WHERE id = ?').get(id);
   if (!rec) return fail(res, 404, 'History SO tidak ditemukan.');
   if (rec.adjusted === 1) return fail(res, 400, 'Catatan ini sudah disesuaikan stoknya, jumlah SO tidak bisa diubah lagi.');
-  const diff = counted - rec.system_stock;
+  const diff = round3(counted - rec.system_stock);
   db.prepare('UPDATE so_records SET counted = ?, diff = ? WHERE id = ?').run(counted, diff, id);
   ok(res, { record: soRow(soRecordById(id)) });
 });
@@ -1280,9 +1380,9 @@ app.get('/api/so/session/:id', requireAuth, requireAdmin, (req, res) => {
 
 app.post('/api/so', requireAuth, requireAdmin, (req, res) => {
   const countedRaw = req.body.counted;
-  const counted = typeof countedRaw === 'number' ? countedRaw : Number(String(countedRaw == null ? '' : countedRaw).trim());
-  if (countedRaw === undefined || countedRaw === null || String(countedRaw).trim() === '' || !Number.isInteger(counted) || counted < 0) {
-    return fail(res, 400, 'Jumlah SO harus angka bulat 0 atau lebih.');
+  const counted = parseQty(countedRaw);
+  if (countedRaw === undefined || countedRaw === null || String(countedRaw).trim() === '' || isNaN(counted) || counted < 0) {
+    return fail(res, 400, 'Jumlah SO harus angka 0 atau lebih.');
   }
   let item = null;
   if (req.body.itemId !== undefined && req.body.itemId !== null && String(req.body.itemId) !== '') {
@@ -1296,7 +1396,7 @@ app.post('/api/so', requireAuth, requireAdmin, (req, res) => {
     item = db.prepare('SELECT * FROM items WHERE fd_code = ? OR barcode = ? LIMIT 1').get(code, code);
     if (!item) return fail(res, 404, 'Barang dengan kode "' + code + '" tidak ditemukan.');
   }
-  const diff = counted - item.stock;
+  const diff = round3(counted - item.stock);
   // Tanggal SO mengikuti tanggal yang sedang dipilih pengguna (dikirim client);
   // tanpa tanggal, pakai hari ini (WIB). Sebelumnya tanggal selalu hari ini
   // menurut server, sehingga SO yang dicatat sambil melihat tanggal lain
@@ -1492,11 +1592,35 @@ function parseCsvText(text) {
   if (field !== '' || cur.length) { cur.push(field); rows.push(cur); }
   return rows;
 }
-function toInt(v) {
+// v29-desimal: bulatkan ke 3 desimal supaya aritmetika stok tidak berdebu
+// floating point (0.1+0.2). Data SAP paling banyak 1 desimal; 3 memberi ruang.
+function round3(n) { return Math.round(Number(n) * 1000) / 1000; }
+// v29-desimal: parsing jumlah yang sadar-desimal. PERTAHANKAN heuristik ribuan
+// lama: "1.234" = 1234 (titik diikuti tepat 3 digit sampai akhir), "6.5" = 6.5
+// (titik diikuti 1 digit). Koma Indonesia juga didukung: "6,5" = 6.5,
+// "1.234,5" = 1234.5. Kembalikan null bila bukan angka.
+function toNum(v) {
   if (v == null || v === '') return null;
-  const n = parseInt(String(v).replace(/[.,\s]/g, (m, off, s) => (m === '.' && /\d{3}$/.test(s.slice(off)) ? '' : m)), 10);
-  if (isNaN(n)) { const n2 = parseFloat(String(v).replace(',', '.')); return isNaN(n2) ? null : Math.trunc(n2); }
-  return n;
+  if (typeof v === 'number') return Number.isFinite(v) ? round3(v) : null;
+  let s = String(v).trim().replace(/\s/g, '');
+  if (s === '') return null;
+  if (s.includes(',')) {
+    const parts = s.split(',');
+    const dec = parts.pop();
+    s = parts.join('').replace(/\./g, '') + '.' + dec;
+  } else {
+    s = s.replace(/\./g, (m, off, str) => (/\d{3}$/.test(str.slice(off + 1)) ? '' : m));
+  }
+  const n = parseFloat(s);
+  if (isNaN(n)) return null;
+  return round3(n);
+}
+// v29-desimal: parsing jumlah dari body API (string/number) — NaN bila invalid.
+function parseQty(v) {
+  if (v == null || v === '') return NaN;
+  if (typeof v === 'number') return Number.isFinite(v) ? round3(v) : NaN;
+  const n = toNum(v);
+  return n == null ? NaN : n;
 }
 function mapImportRows(rawRows, mapping) {
   const out = [];
@@ -1504,8 +1628,8 @@ function mapImportRows(rawRows, mapping) {
     const get = (f) => (mapping[f] === undefined ? '' : (r[mapping[f]] ?? ''));
     const name = upperName(get('name'));
     const fd = upperName(get('fd_code'));
-    let stock = toInt(get('stock'));
-    if (stock == null) stock = toInt(get('stock_fallback'));
+    let stock = toNum(get('stock'));
+    if (stock == null) stock = toNum(get('stock_fallback'));
     if (stock == null) stock = 0;
     const row = {
       name, fd_code: fd, barcode: upperName(get('barcode')),
@@ -1605,7 +1729,7 @@ app.post('/api/import/batch', requireAuth, requireAdmin, (req, res) => {
       if (existing) {
         if (dupMode === 'skip') { skipped++; continue; }
         // mode opname: update stok + catat selisih di history; foto TIDAK disentuh
-        const diff = r.stock - existing.stock;
+        const diff = round3(r.stock - existing.stock);
         db.prepare(`UPDATE items SET stock=?, rack=?, unit=?, shelf=?, jolly_box=?, category=?, notes=?, updated_at=? WHERE id=?`)
           .run(r.stock, r.rack || existing.rack, r.unit, r.shelf || existing.shelf, r.jolly_box || existing.jolly_box, r.category || existing.category, r.notes || existing.notes, nowIso(), existing.id);
         if (diff !== 0) {

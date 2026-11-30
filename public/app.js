@@ -22,6 +22,14 @@ function toast(msg) {
 }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function fmt(n) { return Number(n || 0).toLocaleString('id-ID'); }
+// v29-desimal: stok boleh pecahan (6.5 MTR). Bulat tampil tanpa desimal ('12'),
+// pecahan tampil dengan TITIK desimal ('6.5', sama seperti file SAP). Ribuan
+// tetap gaya Indonesia ('1.234') bila bulat; bila pecahan, tanpa pemisah ribuan.
+function fmtQty(n) {
+  const v = Math.round(Number(n || 0) * 1000) / 1000;
+  if (Number.isInteger(v)) return v.toLocaleString('id-ID');
+  return String(v);
+}
 function localDate(d) {
   d = d || new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -190,7 +198,7 @@ async function loadDashboard() {
   try {
     const s = await api('/api/stats');
     $('#st-items').textContent = fmt(s.items);
-    $('#st-units').textContent = fmt(s.units);
+    $('#st-units').textContent = fmtQty(s.units);
     $('#st-low').textContent = fmt(s.low);
     $('#st-out').textContent = fmt(s.out);
     $('#st-racks').textContent = fmt(s.racks);
@@ -218,12 +226,12 @@ async function loadOutHistory() {
   $('#out-date-label').textContent = fmtDateID(date);
   try {
     const r = await api('/api/out-history?date=' + date);
-    $('#out-total').textContent = fmt(r.total);
+    $('#out-total').textContent = fmtQty(r.total);
     const list = $('#out-list');
     if (!r.rows.length) { list.innerHTML = '<p class="muted">Belum ada sparepart keluar pada tanggal ini.</p>'; return; }
     list.innerHTML = r.rows.map((m) => `
       <button class="row" data-item="${m.item_id}">
-        <span class="r-stock">−${fmt(m.qty)}</span>
+        <span class="r-stock">−${fmtQty(m.qty)}</span>
         <span class="r-name">${esc(m.item_name)}</span>
         <div class="r-sub">${esc(m.fd_code || '')} • ${esc(m.machine || '-')} • ${esc(m.taken_by || '-')} • ${timeOf(m.created_at)} WIB</div>
       </button>`).join('');
@@ -332,22 +340,43 @@ function appendRows(list, html, bind) {
 }
 
 // ---------- inventaris ----------
+// v29: barang belum lengkap = No Rak kosong/"-" ATAU Kategori Mesin kosong/"-".
+// Dihitung saat render dari data (bukan flag tersimpan) — merah hilang otomatis
+// begitu kedua kolom terisi. Shelf dan Jolly Box TIDAK ikut menentukan.
+function missingField(v) { return !v || String(v).trim() === '' || String(v).trim() === '-'; }
+function isIncomplete(it) { return missingField(it.rack) || missingField(it.category); }
+function missingFields(it) {
+  const m = [];
+  if (missingField(it.rack)) m.push('No Rak');
+  if (missingField(it.category)) m.push('Kategori Mesin');
+  return m;
+}
 let invTimer = null;
 $('#inv-search').addEventListener('input', (e) => {
   clearTimeout(invTimer);
   invTimer = setTimeout(() => { invSearch = e.target.value.trim(); loadInventory(); }, 350);
 });
-$('#inv-filter').addEventListener('change', (e) => { invFilter = e.target.value; loadInventory(); });
+function syncIncompleteChip() {
+  $('#btn-inv-incomplete').classList.toggle('active', invFilter === 'incomplete');
+  $('#inv-filter').value = invFilter === 'incomplete' ? 'all' : invFilter;
+}
+$('#btn-inv-incomplete').addEventListener('click', () => {
+  invFilter = invFilter === 'incomplete' ? 'all' : 'incomplete';
+  syncIncompleteChip();
+  loadInventory();
+});
+$('#inv-filter').addEventListener('change', (e) => { invFilter = e.target.value; syncIncompleteChip(); loadInventory(); });
 
 function invRowHtml(it) {
   const thumb = it.hasPhoto
     ? '<img class="thumb" src="/api/items/' + it.id + '/photo" alt="Foto ' + esc(it.name) + '" loading="lazy">'
     : '<span class="thumb thumb-empty">📦<span>Belum ada foto</span></span>';
   const sub = (it.fd_code ? esc(it.fd_code) + ' • ' : '') + 'Rak ' + esc(it.rack || '-') + ' • Shaf ' + esc(it.shelf || '-') + ' • Box ' + esc(it.jolly_box || '-');
-  return '<button class="row" data-item="' + it.id + '">'
+  const inc = isIncomplete(it);
+  return '<button class="row' + (inc ? ' incomplete' : '') + '" data-item="' + it.id + '">'
     + thumb
-    + '<span class="r-stock ' + (it.stock <= 0 ? 'low' : '') + '">' + fmt(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
-    + '<span class="r-name">' + esc(it.name) + '</span>'
+    + '<span class="r-stock ' + (it.stock <= 0 ? 'low' : '') + '">' + fmtQty(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
+    + '<span class="r-name">' + esc(it.name) + (inc ? ' <span class="badge red">Belum lengkap</span>' : '') + '</span>'
     + '<div class="r-sub">' + sub + '</div>'
     + '</button>';
 }
@@ -361,7 +390,10 @@ const invInfinite = createInfiniteList({
   endText: 'Semua barang sudah ditampilkan.',
   fetchPage: async (page) => {
     const r = await api('/api/items?search=' + encodeURIComponent(invSearch) + '&filter=' + invFilter + '&page=' + page + '&perPage=50');
-    $('#inv-count').textContent = fmt(r.total) + ' barang';
+    $('#inv-count').textContent = fmtQty(r.total) + ' barang';
+    // v29: chip "Belum lengkap (N)" — N = total global; sembunyikan bila 0 (kecuali filter sedang aktif).
+    $('#inv-incomplete-count').textContent = fmt(r.incomplete || 0);
+    $('#btn-inv-incomplete').classList.toggle('hidden', !(r.incomplete > 0) && invFilter !== 'incomplete');
     return { rows: r.items, pages: r.pages };
   },
   render: (rows) => {
@@ -429,7 +461,7 @@ function updateQrPickedUI() {
   $('#qr-picked-count').textContent = fmt(n) + ' dipilih';
   $('#btn-qr-print-picked').disabled = n === 0;
   $('#qr-picked-list').innerHTML = Array.from(qrPicked.values()).map((it) =>
-    '<div class="row"><span class="r-stock">' + fmt(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
+    '<div class="row"><span class="r-stock">' + fmtQty(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
     + '<span class="r-name">' + esc(it.name) + '</span>'
     + '<div class="r-sub">' + esc(it.fd_code || it.barcode || '') + '</div>'
     + '<button class="btn btn-small" data-qr-unpick="' + it.id + '">✕</button></div>').join('');
@@ -454,7 +486,7 @@ async function qrPickSearch() {
     if (!r.items.length) { box.innerHTML = ''; $('#qr-pick-hint').textContent = 'Tidak ada barang yang cocok.'; return; }
     $('#qr-pick-hint').textContent = '';
     box.innerHTML = r.items.map((it) => '<label class="row"><input type="checkbox" data-qr-pick="' + it.id + '"' + (qrPicked.has(it.id) ? ' checked' : '') + '>'
-      + '<span class="r-stock">' + fmt(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
+      + '<span class="r-stock">' + fmtQty(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
       + '<span class="r-name">' + esc(it.name) + '</span>'
       + '<div class="r-sub">' + esc(it.fd_code || it.barcode || '') + ' • Rak ' + esc(it.rack || '-') + ' • Shaf ' + esc(it.shelf || '-') + '</div></label>').join('');
     box.querySelectorAll('[data-qr-pick]').forEach((cb) => cb.addEventListener('change', () => {
@@ -539,7 +571,7 @@ async function checkFdDuplicate() {
   const editingId = $('#add-id').value;
   if (editingId && item.id === parseInt(editingId, 10)) return null; // kode milik sendiri
   fdDupItem = item;
-  warnEl.innerHTML = '⚠️ Kode FD sudah dipakai: <b>' + esc(item.name) + '</b> — stok ' + fmt(item.stock) + ', rak ' + esc(item.rack || '-') + '. Kalau ini barang yang sama, pakai \'Ubah data\' atau impor Excel (mode update), jangan tambah baru.';
+  warnEl.innerHTML = '⚠️ Kode FD sudah dipakai: <b>' + esc(item.name) + '</b> — stok ' + fmtQty(item.stock) + ', rak ' + esc(item.rack || '-') + '. Kalau ini barang yang sama, pakai \'Ubah data\' atau impor Excel (mode update), jangan tambah baru.';
   warnEl.classList.remove('hidden');
   return item;
 }
@@ -662,15 +694,21 @@ async function openDetail(id, back) {
     const it = r.item;
     let html = '<div class="card">';
     if (it.photo) html += '<img class="detail-photo" src="' + it.photo + '" alt="Foto ' + esc(it.name) + '">';
-    html += '<h2 style="margin-top:0">' + esc(it.name) + '</h2>'
-      + '<dl class="kv">'
+    html += '<h2 style="margin-top:0">' + esc(it.name) + '</h2>';
+    // v29: catatan merah bila data belum lengkap (dihitung dari data — hilang otomatis saat terisi).
+    const miss = missingFields(it);
+    if (miss.length) {
+      html += '<p class="incomplete-note">⚠️ Data belum lengkap: ' + miss.map((m) => esc(m) + ' belum diisi').join(', ')
+        + '. Lengkapi lewat "Ubah data" — warna merah hilang otomatis setelah terisi.</p>';
+    }
+    html += '<dl class="kv">'
       + '<dt>Kode FD</dt><dd>' + esc(it.fd_code || '-') + '</dd>'
       + '<dt>Barcode</dt><dd>' + esc(it.barcode || '-') + '</dd>'
-      + '<dt>Stok</dt><dd><b>' + fmt(it.stock) + ' ' + esc(it.unit) + '</b>' + (it.stock <= 0 ? ' <span class="badge red">Habis</span>' : it.stock <= 5 ? ' <span class="badge">Menipis</span>' : '') + '</dd>'
-      + '<dt>No rak</dt><dd>' + esc(it.rack || '-') + '</dd>'
+      + '<dt>Stok</dt><dd><b>' + fmtQty(it.stock) + ' ' + esc(it.unit) + '</b>' + (it.stock <= 0 ? ' <span class="badge red">Habis</span>' : it.stock <= 5 ? ' <span class="badge">Menipis</span>' : '') + '</dd>'
+      + '<dt>No rak</dt><dd' + (missingField(it.rack) ? ' class="missing"' : '') + '>' + esc(it.rack || '-') + '</dd>'
       + '<dt>Shaf</dt><dd>' + esc(it.shelf || '-') + '</dd>'
       + '<dt>Jolly box</dt><dd>' + esc(it.jolly_box || '-') + '</dd>'
-      + '<dt>Kategori</dt><dd>' + esc(it.category || '-') + '</dd>'
+      + '<dt>Kategori</dt><dd' + (missingField(it.category) ? ' class="missing"' : '') + '>' + esc(it.category || '-') + '</dd>'
       + '<dt>Catatan</dt><dd>' + esc(it.notes || '-') + '</dd>'
       + '</dl>'
       + '<p><a class="btn" href="/api/items/' + it.id + '/export">⬇ Ekspor Excel kartu stok</a> '
@@ -693,7 +731,7 @@ async function openDetail(id, back) {
         + '<button class="btn" id="btn-adjust-item">🔧 Atur stok</button> '
         + '<button class="btn btn-danger" id="btn-del-item">🗑 Hapus</button></p>'
         + '<div id="adjust-box" class="hidden"><div class="grid2">'
-        + '<label>Jumlah <input type="number" id="adj-qty" min="1" value="1"></label>'
+        + '<label>Jumlah <input type="number" id="adj-qty" min="1" step="any" value="1"></label>'
         + '<label>Jenis <select id="adj-kind"><option value="in">Masuk</option><option value="out">Keluar</option></select></label>'
         + '</div><label>Keterangan <input id="adj-note" placeholder="cth: Opname"></label>'
         + '<button class="btn btn-primary" id="btn-adjust-save">Simpan penyesuaian</button></div>';
@@ -708,20 +746,20 @@ async function openDetail(id, back) {
       html += '<dl class="kv">'
         + '<dt>MOI</dt><dd><b>' + fmtMoi(u.moi) + '</b></dd>'
         + '<dt>YOI</dt><dd><b>' + fmtYoi(u.yoi) + '</b></dd>'
-        + '<dt>Rata-rata pakai</dt><dd>' + fmt(u.avgPerMonth) + ' / bulan — total ' + fmt(u.totalOut) + ' dipakai sejak ' + fmtDateID(u.firstDate) + ' (' + fmt(u.months) + ' bulan)</dd>'
+        + '<dt>Rata-rata pakai</dt><dd>' + fmtQty(u.avgPerMonth) + ' / bulan — total ' + fmtQty(u.totalOut) + ' dipakai sejak ' + fmtDateID(u.firstDate) + ' (' + fmt(u.months) + ' bulan)</dd>'
         + '</dl>';
     }
     html += '<p class="muted small">MOI = stok / rata-rata pakai per bulan (berapa bulan stok akan habis); YOI = stok / rata-rata pakai per tahun. Rata-rata dihitung dari total pengambilan dibagi jumlah bulan sejak pertama kali dipakai (1 bulan = 30 hari, minimal 1 bulan).</p></div>';
     html += '<h3>Kartu Stok</h3>';
     if (!r.card.length) html += '<p class="muted">Belum ada pergerakan.</p>';
     for (const day of r.card) {
-      html += '<div class="day-group card"><h4>' + fmtDateID(day.date) + ' — Sisa akhir hari: <b>' + fmt(day.endBalance) + '</b></h4>'
+      html += '<div class="day-group card"><h4>' + fmtDateID(day.date) + ' — Sisa akhir hari: <b>' + fmtQty(day.endBalance) + '</b></h4>'
         + '<table><thead><tr><th>Keterangan</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Sisa</th></tr></thead><tbody>';
       for (const m of day.rows) {
         const ket = esc(m.note || (m.kind === 'in' ? 'Stok masuk' : 'Pengambilan'))
           + (m.machine ? ' • ' + esc(m.machine) : '') + (m.taken_by ? ' • ' + esc(m.taken_by) : '');
-        html += '<tr><td>' + ket + '</td><td class="num">' + (m.kind === 'in' ? fmt(m.qty) : '') + '</td>'
-          + '<td class="num">' + (m.kind === 'out' ? fmt(m.qty) : '') + '</td><td class="num">' + fmt(m.balance) + '</td></tr>';
+        html += '<tr><td>' + ket + '</td><td class="num">' + (m.kind === 'in' ? fmtQty(m.qty) : '') + '</td>'
+          + '<td class="num">' + (m.kind === 'out' ? fmtQty(m.qty) : '') + '</td><td class="num">' + fmtQty(m.balance) + '</td></tr>';
       }
       html += '</tbody></table></div>';
     }
@@ -745,7 +783,7 @@ async function openDetail(id, back) {
       $('#btn-adjust-save').addEventListener('click', async () => {
         try {
           const res = await apiJSON('/api/items/' + it.id + '/adjust', { qty: $('#adj-qty').value, kind: $('#adj-kind').value, note: $('#adj-note').value });
-          toast('Stok sekarang: ' + fmt(res.balance));
+          toast('Stok sekarang: ' + fmtQty(res.balance));
           openDetail(it.id, detailBack);
         } catch (err) { toast(err.message); }
       });
@@ -839,7 +877,7 @@ $('#btn-run-photo-search').addEventListener('click', async () => {
     html += '<div class="list">' + shown.map((it) => `
       <button class="row" data-item="${it.id}">
         <img class="thumb" src="/api/items/${it.id}/photo" alt="Foto ${esc(it.name)}" onerror="this.style.display='none'">
-        <span class="r-stock">${fmt(it.stock)} <small>${esc(it.unit)}</small></span>
+        <span class="r-stock">${fmtQty(it.stock)} <small>${esc(it.unit)}</small></span>
         <span class="r-name">${esc(it.name)}</span>
         <div class="r-sub">${esc(it.fd_code || '')} • Kemiripan <span class="sim-badge ${simClass(it.score)}">${pct(it.score)} — ${esc(it.label)}</span></div>
       </button>`).join('') + '</div>';
@@ -865,7 +903,7 @@ function selectTakeItem(item) {
   lastTakeQuery = $('#take-code').value.trim();
   $('#take-suggestions').classList.add('hidden');
   $('#take-error').classList.add('hidden');
-  $('#take-item').innerHTML = '<div class="row"><span class="r-stock">' + fmt(item.stock) + ' <small>' + esc(item.unit) + '</small></span>'
+  $('#take-item').innerHTML = '<div class="row"><span class="r-stock">' + fmtQty(item.stock) + ' <small>' + esc(item.unit) + '</small></span>'
     + '<span class="r-name">' + esc(item.name) + '</span>'
     + '<div class="r-sub">' + esc(item.fd_code || '') + ' • Rak ' + esc(item.rack || '-') + ' • Shaf ' + esc(item.shelf || '-') + ' • Box ' + esc(item.jolly_box || '-') + '</div></div>';
   $('#take-item').classList.remove('hidden');
@@ -933,7 +971,7 @@ function renderTakeSuggestions(items) {
   if (box.dataset.suggestSig === sig && !box.classList.contains('hidden')) return;
   box.dataset.suggestSig = sig;
   box.innerHTML = '<p class="muted small">Pilih barang berdasarkan nama:</p>' + shown.map((it) => '<button type="button" class="row" data-take-suggest="' + it.id + '">'
-    + '<span class="r-stock">' + fmt(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
+    + '<span class="r-stock">' + fmtQty(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
     + '<span class="r-name">' + esc(it.name) + '</span>'
     + '<div class="r-sub">' + esc(it.fd_code || it.barcode || '') + ' • Rak ' + esc(it.rack || '-') + ' • Shaf ' + esc(it.shelf || '-') + ' • Box ' + esc(it.jolly_box || '-') + '</div></button>').join('');
   box.classList.remove('hidden');
@@ -1052,7 +1090,7 @@ $('#btn-save-take').addEventListener('click', async () => {
   btn.disabled = true;
   try {
     const r = await apiJSON('/api/take', { itemId: takeItem.id, qty: $('#take-qty').value, machine: $('#take-machine').value, takenBy: $('#take-by').value });
-    toast('Pengambilan tersimpan. Stok "' + r.name + '" sisa ' + fmt(r.balance) + '.');
+    toast('Pengambilan tersimpan. Stok "' + r.name + '" sisa ' + fmtQty(r.balance) + '.');
     $('#take-code').value = ''; $('#take-qty').value = '1'; $('#take-machine').value = ''; $('#take-by').value = '';
     $('#take-item').classList.add('hidden'); $('#take-fields').classList.add('hidden');
     $('#take-suggestions').classList.add('hidden');
@@ -1077,7 +1115,7 @@ const takeInfinite = createInfiniteList({
   render: (rows) => {
     appendRows($('#take-recent'), rows.map((m) => `
       <button class="row" data-take="${m.id}">
-        <span class="r-stock">−${fmt(m.qty)}</span>
+        <span class="r-stock">−${fmtQty(m.qty)}</span>
         <span class="r-name">${esc(m.item_name)}</span>
         <div class="r-sub">${esc(m.fd_code || '')} • ${esc(m.machine || '-')} • ${esc(m.taken_by || '-')} • ${fmtDateID(m.date)} ${timeOf(m.created_at)}</div>
       </button>`).join(''),
@@ -1104,7 +1142,7 @@ async function openTakeDetail(id, back) {
       + '<h2 style="margin-top:0">' + esc(t.item_name) + '</h2>'
       + '<dl class="kv">'
       + '<dt>Kode FD</dt><dd>' + esc(t.fd_code || '-') + '</dd>'
-      + '<dt>Jumlah</dt><dd><b>−' + fmt(t.qty) + ' pcs</b></dd>'
+      + '<dt>Jumlah</dt><dd><b>−' + fmtQty(t.qty) + ' pcs</b></dd>'
       + '<dt>Dipakai di mesin</dt><dd>' + esc(t.machine || '-') + '</dd>'
       + '<dt>Nama pemakai</dt><dd>' + esc(t.taken_by || '-') + '</dd>'
       + '<dt>Tanggal</dt><dd>' + fmtDateID(t.date) + ' ' + timeOf(t.created_at) + ' WIB</dd>'
@@ -1116,7 +1154,7 @@ async function openTakeDetail(id, back) {
       html += '<p><button class="btn" id="btn-edit-take">✏️ Ubah</button> '
         + '<button class="btn btn-danger" id="btn-del-take">🗑 Hapus catatan</button></p>'
         + '<div id="take-edit-box" class="hidden"><div class="grid2">'
-        + '<label>Jumlah *<input type="number" id="take-edit-qty" min="1" value="' + t.qty + '"></label>'
+        + '<label>Jumlah *<input type="number" id="take-edit-qty" min="1" step="any" value="' + t.qty + '"></label>'
         + '<label>Dipakai di mesin<input id="take-edit-machine" value="' + esc(t.machine || '') + '" autocomplete="off"></label>'
         + '</div><label>Nama pemakai *<input id="take-edit-by" value="' + esc(t.taken_by || '') + '" autocomplete="off"></label>'
         + '<p><button class="btn btn-primary" id="btn-save-take-edit">💾 Simpan perubahan</button> '
@@ -1138,7 +1176,7 @@ async function openTakeDetail(id, back) {
             taken_by: $('#take-edit-by').value,
             machine: $('#take-edit-machine').value,
           }, 'PUT');
-          toast('Catatan diubah. Stok sekarang: ' + fmt(res.balance));
+          toast('Catatan diubah. Stok sekarang: ' + fmtQty(res.balance));
           loadTakeRecent();
           openTakeDetail(t.id, takeDetailBack);
         } catch (err) { toast(err.message); }
@@ -1429,7 +1467,7 @@ function bindReturnBox(kind) {
         loadLoans(); loadLoanAlert();
       } else {
         const r = await apiJSON('/api/supplier-loans/' + st.id + '/return', { photo: st.photo });
-        toast('Pengembalian tersimpan. Stok "' + r.loan.item_name + '"' + (r.balance == null ? ' (part non-stok).' : ' kembali menjadi ' + fmt(r.balance) + '.'));
+        toast('Pengembalian tersimpan. Stok "' + r.loan.item_name + '"' + (r.balance == null ? ' (part non-stok).' : ' kembali menjadi ' + fmtQty(r.balance) + '.'));
         closeReturnBox(kind);
         loadSupplierLoans(); loadSupplierAlert();
       }
@@ -1525,7 +1563,7 @@ async function lookupSupplier() {
   try {
     const r = await api('/api/items/lookup?code=' + encodeURIComponent(code));
     supplierItem = r.item;
-    $('#supplier-item').innerHTML = '<div class="row"><span class="r-stock">' + fmt(r.item.stock) + ' <small>' + esc(r.item.unit) + '</small></span>'
+    $('#supplier-item').innerHTML = '<div class="row"><span class="r-stock">' + fmtQty(r.item.stock) + ' <small>' + esc(r.item.unit) + '</small></span>'
       + '<span class="r-name">' + esc(r.item.name) + '</span>'
       + '<div class="r-sub">' + esc(r.item.fd_code || '') + ' • Rak ' + esc(r.item.rack || '-') + ' • Shaf ' + esc(r.item.shelf || '-') + ' • Box ' + esc(r.item.jolly_box || '-') + '</div></div>';
     $('#supplier-item').classList.remove('hidden');
@@ -1550,7 +1588,7 @@ $('#btn-save-supplier').addEventListener('click', async () => {
     else if (supplierNonStockCode) { body.code = supplierNonStockCode; body.manualName = $('#supplier-manual-name').value; }
     else { toast('Pilih barang dulu (ketik Kode FD / barcode).'); btn.disabled = false; return; }
     const r = await apiJSON('/api/supplier-loans', body);
-    toast('Peminjaman supplier tersimpan. "' + r.loan.item_name + '"' + (r.balance == null ? ' (part non-stok).' : ' — stok sisa ' + fmt(r.balance) + '.') + ' Jatuh tempo ' + fmtDateTimeLocal(r.loan.due_at) + '.');
+    toast('Peminjaman supplier tersimpan. "' + r.loan.item_name + '"' + (r.balance == null ? ' (part non-stok).' : ' — stok sisa ' + fmtQty(r.balance) + '.') + ' Jatuh tempo ' + fmtDateTimeLocal(r.loan.due_at) + '.');
     $('#supplier-code').value = ''; $('#supplier-qty').value = '1'; $('#supplier-name').value = ''; $('#supplier-manual-name').value = '';
     $('#supplier-item').classList.add('hidden'); $('#supplier-manual').classList.add('hidden'); $('#supplier-fields').classList.add('hidden');
     supplierItem = null; supplierNonStockCode = '';
@@ -1639,9 +1677,9 @@ function selectSoItem(item) {
   lastSoQuery = $('#so-code').value.trim();
   $('#so-suggestions').classList.add('hidden');
   $('#so-error').classList.add('hidden');
-  $('#so-item').innerHTML = '<div class="row"><span class="r-stock">' + fmt(item.stock) + ' <small>' + esc(item.unit) + '</small></span>'
+  $('#so-item').innerHTML = '<div class="row"><span class="r-stock">' + fmtQty(item.stock) + ' <small>' + esc(item.unit) + '</small></span>'
     + '<span class="r-name">' + esc(item.name) + '</span>'
-    + '<div class="r-sub">' + esc(item.fd_code || '') + ' • Rak ' + esc(item.rack || '-') + ' • Shaf ' + esc(item.shelf || '-') + ' • Box ' + esc(item.jolly_box || '-') + ' • Stok sistem: ' + fmt(item.stock) + '</div></div>';
+    + '<div class="r-sub">' + esc(item.fd_code || '') + ' • Rak ' + esc(item.rack || '-') + ' • Shaf ' + esc(item.shelf || '-') + ' • Box ' + esc(item.jolly_box || '-') + ' • Stok sistem: ' + fmtQty(item.stock) + '</div></div>';
   $('#so-item').classList.remove('hidden');
   $('#so-fields').classList.remove('hidden');
   $('#so-counted').focus();
@@ -1651,7 +1689,7 @@ function renderSoSuggestions(items) {
   // batasi 8 saran (server men-clamp perPage minimal 10, jadi cap ada di client)
   const shown = items.slice(0, 8);
   box.innerHTML = '<p class="muted small">Pilih barang berdasarkan nama:</p>' + shown.map((it) => '<button type="button" class="row" data-so-suggest="' + it.id + '">'
-    + '<span class="r-stock">' + fmt(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
+    + '<span class="r-stock">' + fmtQty(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
     + '<span class="r-name">' + esc(it.name) + '</span>'
     + '<div class="r-sub">' + esc(it.fd_code || it.barcode || '') + ' • Rak ' + esc(it.rack || '-') + ' • Shaf ' + esc(it.shelf || '-') + ' • Box ' + esc(it.jolly_box || '-') + '</div></button>').join('');
   box.classList.remove('hidden');
@@ -1764,7 +1802,7 @@ $('#btn-save-so').addEventListener('click', async () => {
   try {
     const r = await apiJSON('/api/so', { itemId: soItem.id, counted: $('#so-counted').value, date: $('#so-date').value || localDate(), session_id: soSession.id });
     if (r.record.status === 'Sesuai') toast('SO tersimpan — jumlah sesuai dengan stok sistem.');
-    else toast('SO tersimpan — selisih ' + (r.record.diff > 0 ? '+' : '') + fmt(r.record.diff) + ' dari stok sistem.');
+    else toast('SO tersimpan — selisih ' + (r.record.diff > 0 ? '+' : '') + fmtQty(r.record.diff) + ' dari stok sistem.');
     $('#so-code').value = ''; $('#so-counted').value = '';
     $('#so-item').classList.add('hidden'); $('#so-fields').classList.add('hidden');
     $('#so-suggestions').classList.add('hidden');
@@ -1829,7 +1867,7 @@ $('#btn-finish-so').addEventListener('click', async () => {
   } catch (e) { toast(e.message); }
 });
 function soRecordRow(rec) {
-  const diffTxt = (rec.diff > 0 ? '+' : '') + fmt(rec.diff);
+  const diffTxt = (rec.diff > 0 ? '+' : '') + fmtQty(rec.diff);
   const badge = rec.status === 'Sesuai'
     ? '<span class="badge green">✅ Sesuai</span>'
     : '<span class="badge red">⚠️ Selisih</span>';
@@ -1841,9 +1879,9 @@ function soRecordRow(rec) {
     ? ' <button class="btn btn-small" data-edit-so="' + rec.id + '" data-name="' + esc(rec.item_name) + '" data-counted="' + rec.counted + '" data-system="' + rec.system_stock + '">✏️ Ubah</button>' : '';
   const delBtn = IS_ADMIN
     ? ' <button class="btn btn-small" data-del-so="' + rec.id + '" data-name="' + esc(rec.item_name) + '">🗑️ Hapus</button>' : '';
-  return '<div class="row"><span class="r-stock">' + fmt(rec.counted) + '</span>'
+  return '<div class="row"><span class="r-stock">' + fmtQty(rec.counted) + '</span>'
     + '<span class="r-name">' + esc(rec.item_name) + ' ' + badge + '</span>'
-    + '<div class="r-sub">' + esc(rec.fd_code || '') + ' • Sistem ' + fmt(rec.system_stock) + ' • SO ' + fmt(rec.counted) + ' • Selisih ' + diffTxt + adjustedTag + '<br>'
+    + '<div class="r-sub">' + esc(rec.fd_code || '') + ' • Sistem ' + fmtQty(rec.system_stock) + ' • SO ' + fmtQty(rec.counted) + ' • Selisih ' + diffTxt + adjustedTag + '<br>'
     + fmtDateID(rec.date) + ' • ' + esc(rec.username || '-') + ' • ' + timeOf(rec.created_at) + ' WIB' + adjustBtn + editBtn + delBtn + '</div></div>';
 }
 function bindSoAdjust(box, reloadFn) {
@@ -1853,7 +1891,7 @@ function bindSoAdjust(box, reloadFn) {
     if (!confirm('Sesuaikan stok "' + name + '" menjadi ' + counted + ' sesuai hasil SO?')) return;
     try {
       const res = await apiJSON('/api/so/' + b.dataset.adjust + '/adjust', {});
-      toast('Stok "' + name + '" disesuaikan menjadi ' + fmt(res.balance) + '.');
+      toast('Stok "' + name + '" disesuaikan menjadi ' + fmtQty(res.balance) + '.');
       reloadFn();
     } catch (err) { toast(err.message); }
   }));
@@ -1999,9 +2037,9 @@ const histInfinite = createInfiniteList({
   render: (rows) => {
     appendRows(ensureHistList(), rows.map((m) => `
       <button class="row" data-item="${m.item_id}">
-        <span class="r-stock">${m.kind === 'in' ? '+' : '−'}${fmt(m.qty)}</span>
+        <span class="r-stock">${m.kind === 'in' ? '+' : '−'}${fmtQty(m.qty)}</span>
         <span class="r-name">${esc(m.item_name)}</span>
-        <div class="r-sub">${esc(m.note || (m.kind === 'in' ? 'Stok masuk' : 'Pengambilan'))} • ${esc(m.machine || '')} ${esc(m.taken_by || '')} • ${fmtDateID(m.date)} ${timeOf(m.created_at)} • Sisa ${fmt(m.balance)}</div>
+        <div class="r-sub">${esc(m.note || (m.kind === 'in' ? 'Stok masuk' : 'Pengambilan'))} • ${esc(m.machine || '')} ${esc(m.taken_by || '')} • ${fmtDateID(m.date)} ${timeOf(m.created_at)} • Sisa ${fmtQty(m.balance)}</div>
       </button>`).join(''),
       (b) => b.addEventListener('click', () => openDetail(+b.dataset.item, 'history')));
   },
@@ -2017,12 +2055,12 @@ async function loadHistory() {
     try {
       const r = await api('/api/history?date=' + date + (histKind !== 'all' ? '&kind=' + histKind : ''));
       if (!r.rows.length) { box.innerHTML = '<p class="muted">Tidak ada pergerakan pada ' + fmtDateID(date) + '.</p>'; return; }
-      let html = '<p>Total masuk: <b>' + fmt(r.totalMasuk) + '</b> • Total keluar: <b>' + fmt(r.totalKeluar) + '</b></p>';
+      let html = '<p>Total masuk: <b>' + fmtQty(r.totalMasuk) + '</b> • Total keluar: <b>' + fmtQty(r.totalKeluar) + '</b></p>';
       html += '<div class="list">' + r.rows.map((x) => `
         <button class="row" data-item="${x.item_id}">
-          <span class="r-stock">${fmt(x.stok_akhir)}</span>
+          <span class="r-stock">${fmtQty(x.stok_akhir)}</span>
           <span class="r-name">${esc(x.item_name)}</span>
-          <div class="r-sub">Masuk ${fmt(x.masuk)} • Keluar ${fmt(x.keluar)} • Stok akhir hari ${fmt(x.stok_akhir)}</div>
+          <div class="r-sub">Masuk ${fmtQty(x.masuk)} • Keluar ${fmtQty(x.keluar)} • Stok akhir hari ${fmtQty(x.stok_akhir)}</div>
         </button>`).join('') + '</div>';
       box.innerHTML = html;
       box.querySelectorAll('[data-item]').forEach((b) => b.addEventListener('click', () => openDetail(+b.dataset.item, 'history')));
@@ -2068,7 +2106,7 @@ $('#btn-import-preview').addEventListener('click', async () => {
     const r = await apiJSON('/api/import/preview', { jobId: importJobId, sheet: importSheet });
     const p = $('#import-preview');
     p.innerHTML = '<h4>Preview — ' + esc(importSheet) + '</h4>'
-      + '<p>Total baris: <b>' + fmt(r.total) + '</b> • Valid: <b>' + fmt(r.valid) + '</b> • Tidak valid: <b>' + fmt(r.invalid) + '</b> • Kosong: <b>' + fmt(r.empty) + '</b> • Duplikat Kode FD sudah ada: <b>' + fmt(r.duplicates) + '</b></p>'
+      + '<p>Total baris: <b>' + fmtQty(r.total) + '</b> • Valid: <b>' + fmt(r.valid) + '</b> • Tidak valid: <b>' + fmt(r.invalid) + '</b> • Kosong: <b>' + fmt(r.empty) + '</b> • Duplikat Kode FD sudah ada: <b>' + fmt(r.duplicates) + '</b></p>'
       + (r.invalidSample.length ? '<p class="error">Contoh baris tidak valid: ' + r.invalidSample.map((x) => esc(x.error || 'tanpa nama')).join(', ') + '</p>' : '')
       + '<p>Duplikat Kode FD: <label><input type="radio" name="dup-mode" value="skip" checked> Lewati (dengan laporan)</label> '
       + '<label><input type="radio" name="dup-mode" value="update"> Update stok (mode opname, tercatat di history)</label></p>'
