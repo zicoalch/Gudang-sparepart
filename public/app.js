@@ -410,7 +410,77 @@ async function fetchAllFilteredItems() {
   }
   return all;
 }
-$('#btn-print-qr').addEventListener('click', async () => {
+$('#btn-print-qr').addEventListener('click', () => {
+  // Buka pilihan cetak: semua barang pada filter ini, atau sebagian yang dipilih user.
+  const box = $('#qr-pick-box');
+  box.classList.toggle('hidden');
+  if (!box.classList.contains('hidden')) {
+    $('#qr-all-label').textContent = 'Semua barang pada filter ini' + ($('#inv-count').textContent ? ' (' + $('#inv-count').textContent + ')' : '') + (invSearch ? ' — cari: ' + invSearch : '') + '.';
+    updateQrPickedUI();
+  }
+});
+$('#btn-qr-pick-close').addEventListener('click', () => $('#qr-pick-box').classList.add('hidden'));
+// ---------- cetak QR: pilih sebagian ----------
+const qrPicked = new Map(); // id -> item (pilihan tersimpan walau ganti kata kunci)
+let qrPickTimer = null;
+let qrPickSeq = 0;
+let lastQrPickQuery = '';
+function updateQrPickedUI() {
+  const n = qrPicked.size;
+  $('#qr-picked-count').textContent = fmt(n) + ' dipilih';
+  $('#btn-qr-print-picked').disabled = n === 0;
+  $('#qr-picked-list').innerHTML = Array.from(qrPicked.values()).map((it) =>
+    '<div class="row"><span class="r-stock">' + fmt(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
+    + '<span class="r-name">' + esc(it.name) + '</span>'
+    + '<div class="r-sub">' + esc(it.fd_code || it.barcode || '') + '</div>'
+    + '<button class="btn btn-small" data-qr-unpick="' + it.id + '">✕</button></div>').join('');
+  $('#qr-picked-list').querySelectorAll('[data-qr-unpick]').forEach((b) => b.addEventListener('click', () => {
+    qrPicked.delete(+b.dataset.qrUnpick);
+    updateQrPickedUI();
+    const cb = $('#qr-pick-list').querySelector('[data-qr-pick="' + b.dataset.qrUnpick + '"]');
+    if (cb) cb.checked = false;
+  }));
+}
+async function qrPickSearch() {
+  const q = $('#qr-pick-search').value.trim();
+  const box = $('#qr-pick-list');
+  if (!q) { box.innerHTML = ''; $('#qr-pick-hint').textContent = 'Ketik untuk mencari barang.'; return; }
+  if (q === lastQrPickQuery) return;
+  const seq = ++qrPickSeq;
+  try {
+    const r = await api('/api/items?search=' + encodeURIComponent(q) + '&filter=all&page=1&perPage=20');
+    if (seq !== qrPickSeq) return;
+    if ($('#qr-pick-search').value.trim() !== q) return;
+    lastQrPickQuery = q;
+    if (!r.items.length) { box.innerHTML = ''; $('#qr-pick-hint').textContent = 'Tidak ada barang yang cocok.'; return; }
+    $('#qr-pick-hint').textContent = '';
+    box.innerHTML = r.items.map((it) => '<label class="row"><input type="checkbox" data-qr-pick="' + it.id + '"' + (qrPicked.has(it.id) ? ' checked' : '') + '>'
+      + '<span class="r-stock">' + fmt(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
+      + '<span class="r-name">' + esc(it.name) + '</span>'
+      + '<div class="r-sub">' + esc(it.fd_code || it.barcode || '') + ' • Rak ' + esc(it.rack || '-') + ' • Shaf ' + esc(it.shelf || '-') + '</div></label>').join('');
+    box.querySelectorAll('[data-qr-pick]').forEach((cb) => cb.addEventListener('change', () => {
+      const id = +cb.dataset.qrPick;
+      const it = r.items.find((x) => x.id === id);
+      if (cb.checked) qrPicked.set(id, it); else qrPicked.delete(id);
+      updateQrPickedUI();
+    }));
+  } catch (_) { /* diam saat mengetik: jangan tampilkan error di tengah ketikan */ }
+}
+$('#qr-pick-search').addEventListener('input', () => { clearTimeout(qrPickTimer); qrPickTimer = setTimeout(qrPickSearch, 300); });
+$('#btn-qr-print-picked').addEventListener('click', () => {
+  const items = Array.from(qrPicked.values()).filter((it) => it.fd_code || it.barcode);
+  const skipped = qrPicked.size - items.length;
+  if (!items.length) { toast('Barang yang dipilih tidak ada yang punya Kode FD / barcode.'); return; }
+  printQrCodes(items, 'QR Code Sparepart — ' + items.length + ' barang pilihan');
+  if (skipped) toast('Mencetak ' + items.length + ' QR. ' + skipped + ' barang dilewati (tanpa Kode FD / barcode).');
+});
+$('#btn-qr-clear-picked').addEventListener('click', () => {
+  qrPicked.clear();
+  lastQrPickQuery = '';
+  qrPickSearch();
+  updateQrPickedUI();
+});
+$('#btn-qr-print-all').addEventListener('click', async () => {
   try {
     toast('Menyiapkan lembar QR…');
     const all = await fetchAllFilteredItems();

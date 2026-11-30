@@ -239,6 +239,22 @@
         <span class="muted small" id="inv-count"></span>
       </div>
 
+      <div id="qr-pick-box" class="card hidden">
+        <h3>Cetak QR</h3>
+        <p><button class="btn btn-primary" id="btn-qr-print-all">🖨 Cetak semua</button>
+        <span class="muted small" id="qr-all-label">Semua barang pada filter ini.</span></p>
+        <hr>
+        <p class="muted small">Atau pilih sebagian — cari barangnya, lalu centang. Pilihan tersimpan walau ganti kata kunci pencarian.</p>
+        <input id="qr-pick-search" type="search" placeholder="Cari nama / kode FD / barcode…">
+        <div id="qr-pick-list" class="list"></div>
+        <p class="muted small" id="qr-pick-hint">Ketik untuk mencari barang.</p>
+        <p><b id="qr-picked-count">0 dipilih</b>
+        <button class="btn" id="btn-qr-print-picked" disabled>🖨 Cetak yang dipilih</button>
+        <button class="btn btn-small" id="btn-qr-clear-picked">Bersihkan</button>
+        <button class="btn btn-small" id="btn-qr-pick-close">Tutup</button></p>
+        <div id="qr-picked-list" class="list"></div>
+      </div>
+
       <div id="import-panel" class="card hidden">
         <h3>Impor massal dari Excel</h3>
         <p class="muted small">File .xlsx / .csv. Kolom dikenali otomatis dari nama header (Material description → nama, Material → Kode FD, Qty Stok Opname → stok, Location → rak, No.Rak → shaf, No.Jolly Box → jolly box, Mesin → kategori).</p>
