@@ -552,7 +552,7 @@
       </div>
       <div class="filter-row" id="so-tabs" role="group" aria-label="Menu Stock Opname">
         <button type="button" class="btn filter-btn active" data-so-tab="form">Buat SO</button>
-        <button type="button" class="btn filter-btn" data-so-tab="notes">Catatan SO</button>
+        <button type="button" class="btn filter-btn" data-so-tab="notes">History SO</button>
       </div>
       <div id="so-form-section">
       <div class="card form">
@@ -569,13 +569,16 @@
           <label>Jumlah SO (hasil hitung fisik) *
             <input id="so-counted" type="number" min="0" step="1" value="0" required>
           </label>
+          <label>Keterangan (SO apa)
+            <input id="so-note" type="text" placeholder="Contoh: SO RUTIN BULANAN" maxlength="200">
+          </label>
           <button class="btn btn-primary btn-block" id="btn-save-so">💾 Simpan SO</button>
         </div>
         <p id="so-error" class="error hidden"></p>
       </div>
       </div>
       <div id="so-notes-section" class="hidden">
-      <h3>Catatan SO — <span id="so-date-label"></span></h3>
+      <h3>History SO — <span id="so-date-label"></span></h3>
       <div id="so-list" class="list"></div>
       </div>
     </section>

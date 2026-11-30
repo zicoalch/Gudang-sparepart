@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS so_records (
   diff INTEGER NOT NULL,
   username TEXT DEFAULT '',
   adjusted INTEGER NOT NULL DEFAULT 0,
+  note TEXT DEFAULT '',
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_so_date ON so_records(date, id);
@@ -196,6 +197,13 @@ for (const col of ['photo_hash TEXT DEFAULT \'\'', 'photo_hist TEXT DEFAULT \'\'
 {
   const has = db.prepare("SELECT COUNT(*) c FROM pragma_table_info('moves') WHERE name = 'created_by'").get().c;
   if (!has) db.exec("ALTER TABLE moves ADD COLUMN created_by TEXT DEFAULT ''");
+}
+
+// migrasi: kolom keterangan untuk catatan SO (diisi user saat Buat SO).
+// ADD COLUMN saja — tabel so_records berisi data user, jangan drop/recreate.
+{
+  const has = db.prepare("SELECT COUNT(*) c FROM pragma_table_info('so_records') WHERE name = 'note'").get().c;
+  if (!has) db.exec("ALTER TABLE so_records ADD COLUMN note TEXT DEFAULT ''");
 }
 
 // Indeks loans — dibuat di sini (setelah migrasi) supaya DB lama yang skema
@@ -1070,6 +1078,7 @@ function soRow(r) {
   return {
     id: r.id, item_id: r.item_id, item_name: r.item_name, fd_code: r.fd_code || '',
     date: r.date, counted: r.counted, system_stock: r.system_stock, diff: r.diff,
+    note: r.note || '',
     status: soStatus(r.diff), current_stock: r.current_stock,
     username: r.username || '', adjusted: r.adjusted === 1, created_at: r.created_at,
   };
@@ -1110,8 +1119,9 @@ app.post('/api/so', requireAuth, requireAdmin, (req, res) => {
   // menurut server, sehingga SO yang dicatat sambil melihat tanggal lain
   // tidak muncul di daftar tanggal tersebut.
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body.date || '') ? req.body.date : todayLocal();
-  const r = db.prepare(`INSERT INTO so_records (item_id, date, counted, system_stock, diff, username, adjusted, created_at)
-    VALUES (?,?,?,?,?,?,?,?)`).run(item.id, date, counted, item.stock, diff, req.account.username, 0, nowIso());
+  const note = String(req.body.note == null ? '' : req.body.note).trim().slice(0, 200);
+  const r = db.prepare(`INSERT INTO so_records (item_id, date, counted, system_stock, diff, username, adjusted, note, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`).run(item.id, date, counted, item.stock, diff, req.account.username, 0, note, nowIso());
   const rec = soRecordById(r.lastInsertRowid);
   ok(res, { record: soRow(rec), item: itemRow(item) });
 });
@@ -1124,16 +1134,16 @@ app.get('/api/so/export', requireAuth, requireAdmin, (req, res) => {
   const aoa = [
     ['Stock Opname — ' + date],
     [],
-    ['Kode FD', 'Nama Sparepart', 'Stok Sistem', 'Jumlah SO', 'Selisih', 'Status', 'Waktu', 'Diinput oleh'],
+    ['Kode FD', 'Nama Sparepart', 'Stok Sistem', 'Jumlah SO', 'Selisih', 'Status', 'Waktu', 'Diinput oleh', 'Keterangan'],
   ];
   for (const m of rows) {
     aoa.push([
       m.fd_code || '', m.item_name || '', m.system_stock, m.counted,
-      m.diff, soStatus(m.diff), m.created_at ? timeWIB(m.created_at) : '', m.username || '',
+      m.diff, soStatus(m.diff), m.created_at ? timeWIB(m.created_at) : '', m.username || '', m.note || '',
     ]);
   }
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 8 }, { wch: 16 }];
+  ws['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 24 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Stock Opname');
   const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
@@ -1147,7 +1157,7 @@ app.post('/api/so/:id/adjust', requireAuth, requireAdmin, (req, res) => {
   const id = parseInt(req.params.id, 10);
   const r = withTx(() => {
     const rec = db.prepare('SELECT * FROM so_records WHERE id = ?').get(id);
-    if (!rec) return { error: 'Catatan SO tidak ditemukan.', status: 404 };
+    if (!rec) return { error: 'History SO tidak ditemukan.', status: 404 };
     if (rec.diff === 0) return { error: 'Jumlah SO sudah sesuai dengan stok sistem, tidak perlu disesuaikan.', status: 400 };
     if (rec.adjusted === 1) return { error: 'Stok sudah pernah disesuaikan dari catatan SO ini.', status: 400 };
     const item = db.prepare('SELECT * FROM items WHERE id = ?').get(rec.item_id);

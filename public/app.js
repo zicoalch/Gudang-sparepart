@@ -1691,7 +1691,7 @@ $('#btn-save-so').addEventListener('click', async () => {
   const btn = $('#btn-save-so');
   btn.disabled = true;
   try {
-    const r = await apiJSON('/api/so', { itemId: soItem.id, counted: $('#so-counted').value, date: $('#so-date').value || localDate() });
+    const r = await apiJSON('/api/so', { itemId: soItem.id, counted: $('#so-counted').value, date: $('#so-date').value || localDate(), note: $('#so-note').value });
     if (r.record.status === 'Sesuai') toast('SO tersimpan — jumlah sesuai dengan stok sistem.');
     else toast('SO tersimpan — selisih ' + (r.record.diff > 0 ? '+' : '') + fmt(r.record.diff) + ' dari stok sistem.');
     $('#so-code').value = ''; $('#so-counted').value = '0';
@@ -1731,7 +1731,7 @@ async function loadSo() {
   box.innerHTML = '<p class="muted">Memuat…</p>';
   try {
     const r = await api('/api/so?date=' + date);
-    if (!r.records.length) { box.innerHTML = '<p class="muted">Belum ada catatan SO pada tanggal ini.</p>'; return; }
+    if (!r.records.length) { box.innerHTML = '<p class="muted">Belum ada history SO pada tanggal ini.</p>'; return; }
     box.innerHTML = r.records.map((rec) => {
       const diffTxt = (rec.diff > 0 ? '+' : '') + fmt(rec.diff);
       const badge = rec.status === 'Sesuai'
@@ -1740,10 +1740,11 @@ async function loadSo() {
       const adjustBtn = (rec.diff !== 0 && !rec.adjusted && IS_ADMIN)
         ? ' <button class="btn btn-small" data-adjust="' + rec.id + '" data-name="' + esc(rec.item_name) + '" data-counted="' + rec.counted + '">Sesuaikan stok</button>' : '';
       const adjustedTag = rec.adjusted ? ' <span class="muted small">• Sudah disesuaikan</span>' : '';
+      const noteTxt = rec.note ? '<br>Keterangan: ' + esc(rec.note) : '';
       return '<div class="row"><span class="r-stock">' + fmt(rec.counted) + '</span>'
         + '<span class="r-name">' + esc(rec.item_name) + ' ' + badge + '</span>'
         + '<div class="r-sub">' + esc(rec.fd_code || '') + ' • Sistem ' + fmt(rec.system_stock) + ' • SO ' + fmt(rec.counted) + ' • Selisih ' + diffTxt + adjustedTag + '<br>'
-        + esc(rec.username || '-') + ' • ' + timeOf(rec.created_at) + ' WIB' + adjustBtn + '</div></div>';
+        + fmtDateID(rec.date) + ' • ' + esc(rec.username || '-') + ' • ' + timeOf(rec.created_at) + ' WIB' + noteTxt + adjustBtn + '</div></div>';
     }).join('');
     box.querySelectorAll('[data-adjust]').forEach((b) => b.addEventListener('click', async () => {
       const name = b.dataset.name, counted = b.dataset.counted;
