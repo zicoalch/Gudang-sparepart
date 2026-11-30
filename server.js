@@ -81,7 +81,6 @@ CREATE TABLE IF NOT EXISTS so_records (
 );
 CREATE INDEX IF NOT EXISTS idx_so_date ON so_records(date, id);
 CREATE INDEX IF NOT EXISTS idx_so_item ON so_records(item_id, date);
-CREATE INDEX IF NOT EXISTS idx_so_session ON so_records(session_id, id);
 -- Satu sesi SO = satu judul/keterangan (diisi sekali saat Buat SO), berisi
 -- banyak barang. Barang yang masih proses SO tersimpan di sesi yang masih
 -- terbuka dan baru pindah ke History SO setelah sesi diselesaikan.
@@ -234,6 +233,11 @@ for (const col of ['photo_hash TEXT DEFAULT \'\'', 'photo_hist TEXT DEFAULT \'\'
     const ins = db.prepare("INSERT INTO so_sessions (title, date, status, created_at) VALUES (?, ?, 'closed', ?)").run(title, g.date, new Date().toISOString());
     db.prepare("UPDATE so_records SET session_id = ? WHERE session_id IS NULL AND date = ? AND note = ?").run(ins.lastInsertRowid, g.date, g.note);
   }
+  // Indeks session_id dibuat di sini (setelah kolom dijamin ada) — kalau
+  // dibuat di blok skema di atas, boot gagal di DB lama: CREATE TABLE
+  // IF NOT EXISTS tidak menambah kolom, jadi indeksnya menunjuk kolom
+  // yang belum ada dan server crash sebelum migrasi jalan.
+  db.exec('CREATE INDEX IF NOT EXISTS idx_so_session ON so_records(session_id, id)');
 }
 
 // Indeks loans — dibuat di sini (setelah migrasi) supaya DB lama yang skema
