@@ -2113,7 +2113,7 @@ async function loadAccount() {
   $('#acc-pw-hint').classList.toggle('hidden', IS_ADMIN);
   if (!IS_ADMIN) $('#pw-box').classList.add('hidden');
   $('#admin-users-card').classList.toggle('hidden', !IS_ADMIN);
-  if (IS_ADMIN) loadUsers();
+  if (IS_ADMIN) { loadUsers(); }
   if (!deferredPrompt) $('#install-guide').classList.remove('hidden');
 }
 async function loadUsers() {

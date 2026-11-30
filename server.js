@@ -422,7 +422,13 @@ app.get('/api/stats', requireAuth, (req, res) => {
   const racks = db.prepare("SELECT COUNT(DISTINCT rack) c FROM items WHERE rack IS NOT NULL AND trim(rack) != ''").get().c;
   const boxes = db.prepare("SELECT COUNT(DISTINCT jolly_box) c FROM items WHERE jolly_box IS NOT NULL AND trim(jolly_box) != ''").get().c;
   const withPhoto = db.prepare("SELECT COUNT(*) c FROM items WHERE photo IS NOT NULL AND trim(photo) != ''").get().c;
-  ok(res, { items, units, low, out, racks, boxes, withPhoto });
+  // jumlah per tabel lain — dipakai kartu konfirmasi "Hapus Semua Data"
+  const moves = db.prepare('SELECT COUNT(*) c FROM moves').get().c;
+  const loans = db.prepare('SELECT COUNT(*) c FROM loans').get().c;
+  const supplierLoans = db.prepare('SELECT COUNT(*) c FROM supplier_loans').get().c;
+  const soRecords = db.prepare('SELECT COUNT(*) c FROM so_records').get().c;
+  const tools = db.prepare('SELECT COUNT(*) c FROM tools').get().c;
+  ok(res, { items, units, low, out, racks, boxes, withPhoto, moves, loans, supplierLoans, soRecords, tools });
 });
 
 // ---------- YOI / MOI ----------
@@ -1735,6 +1741,108 @@ app.post('/api/search/photo', requireAuth, async (req, res) => {
     threshold: PHOTO_SIM_THRESHOLD,
     hasMatch: best >= PHOTO_SIM_THRESHOLD,
   });
+});
+
+// ---------- backup & hapus semua data (Admin) ----------
+// Backup: satu file .xlsx berisi semua data (barang, riwayat, pinjaman alat,
+// pinjaman supplier, stock opname, tools) — pengaman sebelum hapus semua
+// data trial. Foto tersimpan sebagai data URI apa adanya di kolomnya.
+app.get('/api/admin/backup', requireAuth, requireAdmin, (req, res) => {
+  const wb = XLSX.utils.book_new();
+
+  const items = db.prepare('SELECT * FROM items ORDER BY id ASC').all();
+  const itemsAoa = [['ID', 'Nama', 'Kode FD', 'Barcode', 'Stok', 'Satuan', 'Rak', 'Shelf', 'Jolly Box', 'Kategori', 'Catatan', 'Foto (data URI)', 'Dibuat', 'Diubah']];
+  for (const it of items) {
+    itemsAoa.push([it.id, it.name, it.fd_code || '', it.barcode || '', it.stock, it.unit || '', it.rack || '', it.shelf || '', it.jolly_box || '', it.category || '', it.notes || '', it.photo || '', it.created_at || '', it.updated_at || '']);
+  }
+  const wsItems = XLSX.utils.aoa_to_sheet(itemsAoa);
+  wsItems['!cols'] = [{ wch: 6 }, { wch: 34 }, { wch: 14 }, { wch: 16 }, { wch: 8 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 24 }, { wch: 20 }, { wch: 20 }, { wch: 20 }];
+  XLSX.utils.book_append_sheet(wb, wsItems, 'Barang');
+
+  const moves = db.prepare(`SELECT m.*, i.name AS item_name, i.fd_code FROM moves m
+    JOIN items i ON i.id = m.item_id ORDER BY m.id ASC`).all();
+  const movesAoa = [['ID', 'Tanggal', 'Jenis', 'Kode FD', 'Nama Sparepart', 'Jumlah', 'Sisa', 'Mesin', 'Diambil oleh', 'Keterangan', 'Dibuat']];
+  for (const m of moves) {
+    movesAoa.push([m.id, m.date, m.kind, m.fd_code || '', m.item_name || '', m.qty, m.balance, m.machine || '', m.taken_by || '', m.note || '', m.created_at || '']);
+  }
+  const wsMoves = XLSX.utils.aoa_to_sheet(movesAoa);
+  wsMoves['!cols'] = [{ wch: 6 }, { wch: 12 }, { wch: 8 }, { wch: 14 }, { wch: 34 }, { wch: 8 }, { wch: 8 }, { wch: 16 }, { wch: 18 }, { wch: 24 }, { wch: 20 }];
+  XLSX.utils.book_append_sheet(wb, wsMoves, 'Riwayat');
+
+  const loans = db.prepare(`SELECT l.*, t.name AS tool_name FROM loans l
+    LEFT JOIN tools t ON t.id = l.tool_id ORDER BY l.id ASC`).all();
+  const loansAoa = [['ID', 'Tool', 'Jumlah', 'Peminjam', 'Dipinjam oleh', 'Mesin', 'Dipinjam', 'Jatuh tempo', 'Dikembalikan', 'Dikembalikan oleh', 'Status', 'Foto pengembalian (data URI)']];
+  for (const l of loans) {
+    loansAoa.push([l.id, l.tool_name || '', l.qty, l.borrower || '', l.borrowed_by || '', l.machine || '', l.borrowed_at || '', l.due_at || '', l.returned_at || '', l.returned_by || '', l.status || '', l.return_photo || '']);
+  }
+  const wsLoans = XLSX.utils.aoa_to_sheet(loansAoa);
+  wsLoans['!cols'] = [{ wch: 6 }, { wch: 24 }, { wch: 8 }, { wch: 18 }, { wch: 18 }, { wch: 16 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 20 }];
+  XLSX.utils.book_append_sheet(wb, wsLoans, 'Pinjaman Alat');
+
+  const sloans = db.prepare(`SELECT s.*, i.name AS item_name, i.fd_code FROM supplier_loans s
+    LEFT JOIN items i ON i.id = s.item_id ORDER BY s.id ASC`).all();
+  const sloansAoa = [['ID', 'Kode FD', 'Nama Sparepart', 'Nama manual', 'Kode manual', 'Jumlah', 'Supplier', 'Tujuan', 'Dibawa oleh', 'Dibawa', 'Kembali', 'Dikembalikan oleh', 'Status', 'Foto pengembalian (data URI)']];
+  for (const s of sloans) {
+    sloansAoa.push([s.id, s.fd_code || '', s.item_name || '', s.manual_name || '', s.manual_code || '', s.qty, s.supplier || '', s.purpose || '', s.taken_by || '', s.taken_at || '', s.returned_at || '', s.returned_by || '', s.status || '', s.return_photo || '']);
+  }
+  const wsSloans = XLSX.utils.aoa_to_sheet(sloansAoa);
+  wsSloans['!cols'] = [{ wch: 6 }, { wch: 14 }, { wch: 34 }, { wch: 24 }, { wch: 14 }, { wch: 8 }, { wch: 18 }, { wch: 10 }, { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 20 }];
+  XLSX.utils.book_append_sheet(wb, wsSloans, 'Pinjaman Supplier');
+
+  const so = db.prepare(`SELECT r.*, s.title AS session_title, i.name AS item_name, i.fd_code FROM so_records r
+    LEFT JOIN so_sessions s ON s.id = r.session_id
+    JOIN items i ON i.id = r.item_id ORDER BY r.id ASC`).all();
+  const soAoa = [['ID', 'Sesi SO', 'Tanggal', 'Kode FD', 'Nama Sparepart', 'Stok Sistem', 'Jumlah SO', 'Selisih', 'Disesuaikan', 'Diinput oleh', 'Keterangan']];
+  for (const r of so) {
+    soAoa.push([r.id, r.session_title || '', r.date, r.fd_code || '', r.item_name || '', r.system_stock, r.counted, r.diff, r.adjusted ? 'Ya' : 'Tidak', r.username || '', r.note || '']);
+  }
+  const wsSo = XLSX.utils.aoa_to_sheet(soAoa);
+  wsSo['!cols'] = [{ wch: 6 }, { wch: 24 }, { wch: 12 }, { wch: 14 }, { wch: 34 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 11 }, { wch: 16 }, { wch: 24 }];
+  XLSX.utils.book_append_sheet(wb, wsSo, 'Stock Opname');
+
+  const tools = db.prepare('SELECT * FROM tools ORDER BY id ASC').all();
+  const toolsAoa = [['ID', 'Nama Tool', 'Dibuat', 'Dibuat oleh']];
+  for (const t of tools) toolsAoa.push([t.id, t.name, t.created_at || '', t.created_by || '']);
+  const wsTools = XLSX.utils.aoa_to_sheet(toolsAoa);
+  wsTools['!cols'] = [{ wch: 6 }, { wch: 30 }, { wch: 20 }, { wch: 16 }];
+  XLSX.utils.book_append_sheet(wb, wsTools, 'Tools');
+
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="backup-gudang-' + todayLocal() + '.xlsx"');
+  res.send(buf);
+});
+
+// Hapus SEMUA data sekali pakai (fresh start) — Admin saja. Endpoint ini
+// SEMENTARA: dipakai sekali lewat halaman tersembunyi /reset-sekali.html,
+// lalu dihapus lagi. Akun, sesi login, dan pengaturan TIDAK dihapus supaya
+// Admin tetap bisa login sesudah reset.
+// Konfirmasi harus persis 'HAPUS SEMUA'; kalau tidak cocok: 400 dan
+// TIDAK ADA satu baris pun yang dihapus.
+app.post('/api/admin/reset-once', requireAuth, requireAdmin, (req, res) => {
+  const confirm = String((req.body && req.body.confirm) || '');
+  if (confirm !== 'HAPUS SEMUA') return fail(res, 400, 'Ketik "HAPUS SEMUA" untuk mengonfirmasi penghapusan semua data.');
+  const deleted = withTx(() => {
+    const count = (t) => db.prepare('SELECT COUNT(*) c FROM ' + t).get().c;
+    const out = {
+      supplier_loans: count('supplier_loans'),
+      loans: count('loans'),
+      so_records: count('so_records'),
+      so_sessions: count('so_sessions'),
+      moves: count('moves'),
+      tools: count('tools'),
+      items: count('items'),
+    };
+    db.prepare('DELETE FROM supplier_loans').run();
+    db.prepare('DELETE FROM loans').run();
+    db.prepare('DELETE FROM so_records').run();
+    db.prepare('DELETE FROM so_sessions').run();
+    db.prepare('DELETE FROM moves').run();
+    db.prepare('DELETE FROM tools').run();
+    db.prepare('DELETE FROM items').run();
+    return out;
+  });
+  ok(res, { deleted });
 });
 
 // ---------- file statis + PWA ----------
