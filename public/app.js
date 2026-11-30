@@ -157,7 +157,6 @@ function enterApp(me) {
   $('#menu-so').style.display = IS_ADMIN ? '' : 'none';
   $('#btn-add-from-inv').style.display = IS_ADMIN ? '' : 'none';
   $('#btn-open-import').style.display = IS_ADMIN ? '' : 'none';
-  $$('#topnav button[data-view="so"]').forEach((b) => { b.style.display = IS_ADMIN ? '' : 'none'; });
   $$('#topnav button[data-view="history"]').forEach((b) => { b.style.display = IS_ADMIN ? '' : 'none'; });
   $$('#topnav button[data-view="supplier"]').forEach((b) => { b.style.display = IS_ADMIN ? '' : 'none'; });
   $('#btn-print-qr').style.display = IS_ADMIN ? '' : 'none';
