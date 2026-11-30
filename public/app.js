@@ -1696,7 +1696,7 @@ $('#btn-save-so').addEventListener('click', async () => {
     const r = await apiJSON('/api/so', { itemId: soItem.id, counted: $('#so-counted').value, date: $('#so-date').value || localDate(), session_id: soSession.id });
     if (r.record.status === 'Sesuai') toast('SO tersimpan — jumlah sesuai dengan stok sistem.');
     else toast('SO tersimpan — selisih ' + (r.record.diff > 0 ? '+' : '') + fmt(r.record.diff) + ' dari stok sistem.');
-    $('#so-code').value = ''; $('#so-counted').value = '0';
+    $('#so-code').value = ''; $('#so-counted').value = '';
     $('#so-item').classList.add('hidden'); $('#so-fields').classList.add('hidden');
     $('#so-suggestions').classList.add('hidden');
     lastSoQuery = '';
@@ -1767,10 +1767,15 @@ function soRecordRow(rec) {
   const adjustBtn = (rec.diff !== 0 && !rec.adjusted && IS_ADMIN)
     ? ' <button class="btn btn-small" data-adjust="' + rec.id + '" data-name="' + esc(rec.item_name) + '" data-counted="' + rec.counted + '">Sesuaikan stok</button>' : '';
   const adjustedTag = rec.adjusted ? ' <span class="muted small">• Sudah disesuaikan</span>' : '';
+  // Catatan yang sudah disesuaikan stoknya tidak bisa diubah jumlahnya lagi.
+  const editBtn = (!rec.adjusted && IS_ADMIN)
+    ? ' <button class="btn btn-small" data-edit-so="' + rec.id + '" data-name="' + esc(rec.item_name) + '" data-counted="' + rec.counted + '" data-system="' + rec.system_stock + '">✏️ Ubah</button>' : '';
+  const delBtn = IS_ADMIN
+    ? ' <button class="btn btn-small" data-del-so="' + rec.id + '" data-name="' + esc(rec.item_name) + '">🗑️ Hapus</button>' : '';
   return '<div class="row"><span class="r-stock">' + fmt(rec.counted) + '</span>'
     + '<span class="r-name">' + esc(rec.item_name) + ' ' + badge + '</span>'
     + '<div class="r-sub">' + esc(rec.fd_code || '') + ' • Sistem ' + fmt(rec.system_stock) + ' • SO ' + fmt(rec.counted) + ' • Selisih ' + diffTxt + adjustedTag + '<br>'
-    + fmtDateID(rec.date) + ' • ' + esc(rec.username || '-') + ' • ' + timeOf(rec.created_at) + ' WIB' + adjustBtn + '</div></div>';
+    + fmtDateID(rec.date) + ' • ' + esc(rec.username || '-') + ' • ' + timeOf(rec.created_at) + ' WIB' + adjustBtn + editBtn + delBtn + '</div></div>';
 }
 function bindSoAdjust(box, reloadFn) {
   box.querySelectorAll('[data-adjust]').forEach((b) => b.addEventListener('click', async (e) => {
@@ -1780,6 +1785,27 @@ function bindSoAdjust(box, reloadFn) {
     try {
       const res = await apiJSON('/api/so/' + b.dataset.adjust + '/adjust', {});
       toast('Stok "' + name + '" disesuaikan menjadi ' + fmt(res.balance) + '.');
+      reloadFn();
+    } catch (err) { toast(err.message); }
+  }));
+  box.querySelectorAll('[data-edit-so]').forEach((b) => b.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const name = b.dataset.name, counted = b.dataset.counted, system = b.dataset.system;
+    const val = prompt('Jumlah SO baru untuk "' + name + '" (stok sistem ' + system + ')?', counted);
+    if (val === null) return;
+    try {
+      await apiJSON('/api/so/' + b.dataset.editSo + '/edit', { counted: val });
+      toast('Jumlah SO "' + name + '" diubah menjadi ' + val + '.');
+      reloadFn();
+    } catch (err) { toast(err.message); }
+  }));
+  box.querySelectorAll('[data-del-so]').forEach((b) => b.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const name = b.dataset.name;
+    if (!confirm('Hapus catatan SO "' + name + '"? Stok tidak berubah.')) return;
+    try {
+      await apiJSON('/api/so/' + b.dataset.delSo + '/delete', {});
+      toast('Catatan SO "' + name + '" dihapus.');
       reloadFn();
     } catch (err) { toast(err.message); }
   }));
@@ -1822,8 +1848,29 @@ async function loadSo() {
       + '<span class="r-stock">' + fmt(s.item_count) + ' <small>barang</small></span>'
       + '<span class="r-name">' + esc(s.title) + '</span>'
       + '<div class="r-sub">' + fmtDateID(s.date) + ' • dimulai ' + timeOf(s.created_at) + ' WIB'
-      + (s.closed_at ? ' • selesai ' + timeOf(s.closed_at) + ' WIB' : '') + ' • ketuk untuk lihat barang</div>'
+      + (s.closed_at ? ' • selesai ' + timeOf(s.closed_at) + ' WIB' : '') + ' • ketuk untuk lihat barang'
+      + ' <button class="btn btn-small" data-edit-session="' + s.id + '" data-title="' + esc(s.title) + '">✏️ Ubah judul</button>'
+      + ' <button class="btn btn-small" data-del-session="' + s.id + '" data-title="' + esc(s.title) + '" data-count="' + s.item_count + '">🗑️ Hapus sesi</button></div>'
       + '<div class="so-session-items hidden" id="so-items-' + s.id + '"></div></div>').join('');
+    box.querySelectorAll('[data-edit-session]').forEach((b) => b.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const val = prompt('Judul SO baru?', b.dataset.title);
+      if (val === null) return;
+      try {
+        await apiJSON('/api/so/sessions/' + b.dataset.editSession + '/rename', { title: val });
+        toast('Judul SO diubah.');
+        loadSo();
+      } catch (err) { toast(err.message); }
+    }));
+    box.querySelectorAll('[data-del-session]').forEach((b) => b.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!confirm('Hapus sesi SO "' + b.dataset.title + '" beserta ' + b.dataset.count + ' barang di dalamnya? Stok yang sudah disesuaikan tetap.')) return;
+      try {
+        await apiJSON('/api/so/sessions/' + b.dataset.delSession + '/delete', {});
+        toast('Sesi SO "' + b.dataset.title + '" dihapus.');
+        loadSo();
+      } catch (err) { toast(err.message); }
+    }));
     box.querySelectorAll('[data-so-session]').forEach((row) => row.addEventListener('click', async () => {
       const id = row.dataset.soSession;
       const itemsBox = $('#so-items-' + id);
@@ -1832,7 +1879,16 @@ async function loadSo() {
       itemsBox.classList.remove('hidden');
       try {
         const d = await api('/api/so/session/' + id);
-        itemsBox.innerHTML = d.records.length ? d.records.map(soRecordRow).join('') : '<p class="muted">Tidak ada barang di SO ini.</p>';
+        const exportBtn = '<p><button class="btn" data-export-session="' + id + '">⬇️ Ekspor Excel (sesi ini saja)</button></p>';
+        itemsBox.innerHTML = exportBtn + (d.records.length ? d.records.map(soRecordRow).join('') : '<p class="muted">Tidak ada barang di SO ini.</p>');
+        itemsBox.querySelector('[data-export-session]').addEventListener('click', (e) => {
+          e.stopPropagation();
+          const a = document.createElement('a');
+          a.href = '/api/so/session/' + id + '/export';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        });
         bindSoAdjust(itemsBox, loadSo);
       } catch (e) { itemsBox.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; }
     }));

@@ -1176,6 +1176,92 @@ app.post('/api/so/sessions/:id/close', requireAuth, requireAdmin, (req, res) => 
   ok(res, { session: soSessionRow(done, cnt) });
 });
 
+// ubah judul sesi SO — judul di catatan barangnya ikut berubah supaya
+// ekspor Excel tetap konsisten
+app.post('/api/so/sessions/:id/rename', requireAuth, requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const title = String(req.body.title == null ? '' : req.body.title).trim().slice(0, 200);
+  if (!title) return fail(res, 400, 'Judul SO (keterangan) harus diisi.');
+  const sess = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(id);
+  if (!sess) return fail(res, 404, 'Sesi SO tidak ditemukan.');
+  withTx(() => {
+    db.prepare('UPDATE so_sessions SET title = ? WHERE id = ?').run(title, id);
+    db.prepare('UPDATE so_records SET note = ? WHERE session_id = ?').run(title, id);
+  });
+  const done = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(id);
+  const cnt = db.prepare('SELECT COUNT(*) c FROM so_records WHERE session_id = ?').get(id).c;
+  ok(res, { session: soSessionRow(done, cnt) });
+});
+
+// hapus satu sesi SO beserta semua barang di dalamnya; stok yang sudah
+// disesuaikan dari catatan SO tetap (tidak dikembalikan)
+app.post('/api/so/sessions/:id/delete', requireAuth, requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const sess = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(id);
+  if (!sess) return fail(res, 404, 'Sesi SO tidak ditemukan.');
+  const n = withTx(() => {
+    const c = db.prepare('SELECT COUNT(*) c FROM so_records WHERE session_id = ?').get(id).c;
+    db.prepare('DELETE FROM so_records WHERE session_id = ?').run(id);
+    db.prepare('DELETE FROM so_sessions WHERE id = ?').run(id);
+    return c;
+  });
+  ok(res, { deleted: n });
+});
+
+// ubah jumlah SO satu catatan — selisih dihitung ulang; catatan yang sudah
+// disesuaikan stoknya tidak bisa diubah lagi
+app.post('/api/so/:id/edit', requireAuth, requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const countedRaw = req.body.counted;
+  const counted = typeof countedRaw === 'number' ? countedRaw : Number(String(countedRaw == null ? '' : countedRaw).trim());
+  if (countedRaw === undefined || countedRaw === null || String(countedRaw).trim() === '' || !Number.isInteger(counted) || counted < 0) {
+    return fail(res, 400, 'Jumlah SO harus angka bulat 0 atau lebih.');
+  }
+  const rec = db.prepare('SELECT * FROM so_records WHERE id = ?').get(id);
+  if (!rec) return fail(res, 404, 'History SO tidak ditemukan.');
+  if (rec.adjusted === 1) return fail(res, 400, 'Catatan ini sudah disesuaikan stoknya, jumlah SO tidak bisa diubah lagi.');
+  const diff = counted - rec.system_stock;
+  db.prepare('UPDATE so_records SET counted = ?, diff = ? WHERE id = ?').run(counted, diff, id);
+  ok(res, { record: soRow(soRecordById(id)) });
+});
+
+// hapus satu catatan SO; stok yang sudah disesuaikan tetap (tidak dikembalikan)
+app.post('/api/so/:id/delete', requireAuth, requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const rec = db.prepare('SELECT * FROM so_records WHERE id = ?').get(id);
+  if (!rec) return fail(res, 404, 'History SO tidak ditemukan.');
+  db.prepare('DELETE FROM so_records WHERE id = ?').run(id);
+  ok(res, { deleted: 1 });
+});
+
+// ekspor Excel satu sesi SO saja (bukan semua catatan tanggal itu)
+app.get('/api/so/session/:id/export', requireAuth, requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const sess = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(id);
+  if (!sess) return fail(res, 404, 'Sesi SO tidak ditemukan.');
+  const rows = db.prepare(`SELECT s.*, i.name AS item_name, i.fd_code FROM so_records s
+    JOIN items i ON i.id = s.item_id WHERE s.session_id = ? ORDER BY s.created_at ASC, s.id ASC`).all(id);
+  const aoa = [
+    ['Stock Opname — ' + sess.title + ' (' + sess.date + ')'],
+    [],
+    ['Kode FD', 'Nama Sparepart', 'Stok Sistem', 'Jumlah SO', 'Selisih', 'Status', 'Waktu', 'Diinput oleh', 'Keterangan'],
+  ];
+  for (const m of rows) {
+    aoa.push([
+      m.fd_code || '', m.item_name || '', m.system_stock, m.counted,
+      m.diff, soStatus(m.diff), m.created_at ? timeWIB(m.created_at) : '', m.username || '', m.note || '',
+    ]);
+  }
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 24 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Stock Opname');
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="stock-opname-' + sess.date + '-sesi-' + id + '.xlsx"');
+  res.send(buf);
+});
+
 // detail satu sesi SO beserta barang-barangnya (dipakai saat History SO dibuka)
 app.get('/api/so/session/:id', requireAuth, requireAdmin, (req, res) => {
   const id = parseInt(req.params.id, 10);
