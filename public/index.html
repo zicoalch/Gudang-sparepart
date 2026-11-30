@@ -555,29 +555,40 @@
         <button type="button" class="btn filter-btn" data-so-tab="notes">History SO</button>
       </div>
       <div id="so-form-section">
-      <div class="card form">
-        <label>Kode FD / Barcode / Nama
-          <span class="input-row">
-            <input id="so-code" placeholder="Ketik kode FD, barcode, atau nama barang lalu Enter" autocomplete="off">
-            <button type="button" class="btn" id="btn-lookup-so"><svg class="ico"><use href="#ico-search"/></svg> Cari</button>
-            <button type="button" class="btn btn-primary" id="btn-scan-so"><svg class="ico"><use href="#ico-camera"/></svg> Scan</button>
-          </span>
-        </label>
-        <div id="so-suggestions" class="hidden"></div>
-        <div id="so-item" class="hidden"></div>
-        <div id="so-fields" class="hidden">
-          <label>Jumlah SO (hasil hitung fisik) *
-            <input id="so-counted" type="number" min="0" step="1" value="0" required>
+        <div id="so-start" class="card form">
+          <label>Judul SO (keterangan — cukup diisi sekali saja)
+            <input id="so-title" type="text" placeholder="Contoh: SO BULANAN ACC" maxlength="200" autocomplete="off">
           </label>
-          <button class="btn btn-primary btn-block" id="btn-save-so">💾 Simpan SO</button>
+          <button class="btn btn-primary btn-block" id="btn-start-so">▶ Mulai SO</button>
+          <p class="muted small">Judul ini dipakai untuk semua barang yang dicatat di SO ini, dan muncul sebagai judul di History SO.</p>
         </div>
-        <p id="so-error" class="error hidden"></p>
-      </div>
-      <div class="card form">
-        <label>Keterangan (SO apa)
-          <input id="so-note" type="text" placeholder="Contoh: SO RUTIN BULANAN" maxlength="200">
-        </label>
-      </div>
+        <div id="so-active" class="hidden">
+          <div class="card form">
+            <h3 id="so-session-title"></h3>
+            <p class="muted small" id="so-session-meta"></p>
+            <label>Kode FD / Barcode / Nama
+              <span class="input-row">
+                <input id="so-code" placeholder="Ketik kode FD, barcode, atau nama barang lalu Enter" autocomplete="off">
+                <button type="button" class="btn" id="btn-lookup-so"><svg class="ico"><use href="#ico-search"/></svg> Cari</button>
+                <button type="button" class="btn btn-primary" id="btn-scan-so"><svg class="ico"><use href="#ico-camera"/></svg> Scan</button>
+              </span>
+            </label>
+            <div id="so-suggestions" class="hidden"></div>
+            <div id="so-item" class="hidden"></div>
+            <div id="so-fields" class="hidden">
+              <label>Jumlah SO (hasil hitung fisik) *
+                <input id="so-counted" type="number" min="0" step="1" value="0" required>
+              </label>
+              <button class="btn btn-primary btn-block" id="btn-save-so">💾 Simpan SO</button>
+            </div>
+            <p id="so-error" class="error hidden"></p>
+          </div>
+          <div class="card">
+            <h3>Item dalam SO ini</h3>
+            <div id="so-current-list" class="list"></div>
+          </div>
+          <button class="btn btn-block" id="btn-finish-so">✔ Selesai SO</button>
+        </div>
       </div>
       <div id="so-notes-section" class="hidden">
       <h3>History SO — <span id="so-date-label"></span></h3>

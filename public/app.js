@@ -1637,6 +1637,7 @@ async function liveSoSearch() {
   } catch (_) { /* diam saat mengetik: jangan tampilkan error di tengah ketikan */ }
 }
 async function lookupSo() {
+  if (!soSession) { toast('Mulai SO dulu (isi judul SO).'); return; }
   const code = $('#so-code').value.trim();
   const errEl = $('#so-error');
   // Jari sedang menyentuh saran (tap/scroll): jangan sentuh state dulu.
@@ -1687,11 +1688,12 @@ $('#so-code').addEventListener('input', () => {
 $('#btn-lookup-so').addEventListener('click', lookupSo);
 $('#btn-scan-so').addEventListener('click', () => openScanner('so'));
 $('#btn-save-so').addEventListener('click', async () => {
+  if (!soSession) { toast('Mulai SO dulu (isi judul SO).'); return; }
   if (!soItem) { toast('Pilih barang dulu (ketik Kode FD / barcode).'); return; }
   const btn = $('#btn-save-so');
   btn.disabled = true;
   try {
-    const r = await apiJSON('/api/so', { itemId: soItem.id, counted: $('#so-counted').value, date: $('#so-date').value || localDate(), note: $('#so-note').value });
+    const r = await apiJSON('/api/so', { itemId: soItem.id, counted: $('#so-counted').value, date: $('#so-date').value || localDate(), session_id: soSession.id });
     if (r.record.status === 'Sesuai') toast('SO tersimpan — jumlah sesuai dengan stok sistem.');
     else toast('SO tersimpan — selisih ' + (r.record.diff > 0 ? '+' : '') + fmt(r.record.diff) + ' dari stok sistem.');
     $('#so-code').value = ''; $('#so-counted').value = '0';
@@ -1699,18 +1701,101 @@ $('#btn-save-so').addEventListener('click', async () => {
     $('#so-suggestions').classList.add('hidden');
     lastSoQuery = '';
     soItem = null;
-    loadSo();
+    loadSoCurrent();
   } catch (e) { toast(e.message); }
   btn.disabled = false;
 });
-$('#so-date').addEventListener('change', loadSo);
+$('#so-date').addEventListener('change', () => { loadSoSession(); if (soTab === 'notes') loadSo(); });
 let soTab = 'form';
+let soSession = null;
 function setSoTab(tab) {
   soTab = tab;
   $('#so-form-section').classList.toggle('hidden', tab !== 'form');
   $('#so-notes-section').classList.toggle('hidden', tab !== 'notes');
   $$('#so-tabs .filter-btn').forEach((b) => b.classList.toggle('active', b.dataset.soTab === tab));
+  if (tab === 'form') loadSoSession();
   if (tab === 'notes') loadSo();
+}
+// Satu sesi SO = satu judul, berisi banyak barang. Barang yang dicatat tetap
+// tersimpan di daftar "Item dalam SO ini" sampai sesi diselesaikan.
+async function loadSoSession() {
+  const date = $('#so-date').value || localDate();
+  try {
+    const r = await api('/api/so/sessions?date=' + date);
+    const open = r.sessions.find((s) => s.status === 'open');
+    soSession = open || null;
+    $('#so-start').classList.toggle('hidden', !!open);
+    $('#so-active').classList.toggle('hidden', !open);
+    if (open) {
+      $('#so-session-title').textContent = open.title;
+      $('#so-session-meta').textContent = fmtDateID(open.date) + ' • ' + open.item_count + ' barang • dimulai ' + timeOf(open.created_at) + ' WIB';
+      loadSoCurrent();
+    } else {
+      soItem = null;
+    }
+  } catch (e) { toast(e.message); }
+}
+$('#btn-start-so').addEventListener('click', async () => {
+  const title = $('#so-title').value.trim();
+  if (!title) { toast('Isi judul SO dulu.'); return; }
+  const btn = $('#btn-start-so');
+  btn.disabled = true;
+  try {
+    const r = await apiJSON('/api/so/sessions', { title, date: $('#so-date').value || localDate() });
+    $('#so-title').value = '';
+    await loadSoSession();
+    toast('SO "' + r.session.title + '" dimulai.');
+  } catch (e) { toast(e.message); }
+  btn.disabled = false;
+});
+$('#btn-finish-so').addEventListener('click', async () => {
+  if (!soSession) return;
+  if (!confirm('Selesaikan SO "' + soSession.title + '"? SO ini pindah ke History SO.')) return;
+  try {
+    await apiJSON('/api/so/sessions/' + soSession.id + '/close', {});
+    toast('SO "' + soSession.title + '" selesai — sudah masuk History SO.');
+    soSession = null;
+    await loadSoSession();
+    loadSo();
+  } catch (e) { toast(e.message); }
+});
+function soRecordRow(rec) {
+  const diffTxt = (rec.diff > 0 ? '+' : '') + fmt(rec.diff);
+  const badge = rec.status === 'Sesuai'
+    ? '<span class="badge green">✅ Sesuai</span>'
+    : '<span class="badge red">⚠️ Selisih</span>';
+  const adjustBtn = (rec.diff !== 0 && !rec.adjusted && IS_ADMIN)
+    ? ' <button class="btn btn-small" data-adjust="' + rec.id + '" data-name="' + esc(rec.item_name) + '" data-counted="' + rec.counted + '">Sesuaikan stok</button>' : '';
+  const adjustedTag = rec.adjusted ? ' <span class="muted small">• Sudah disesuaikan</span>' : '';
+  return '<div class="row"><span class="r-stock">' + fmt(rec.counted) + '</span>'
+    + '<span class="r-name">' + esc(rec.item_name) + ' ' + badge + '</span>'
+    + '<div class="r-sub">' + esc(rec.fd_code || '') + ' • Sistem ' + fmt(rec.system_stock) + ' • SO ' + fmt(rec.counted) + ' • Selisih ' + diffTxt + adjustedTag + '<br>'
+    + fmtDateID(rec.date) + ' • ' + esc(rec.username || '-') + ' • ' + timeOf(rec.created_at) + ' WIB' + adjustBtn + '</div></div>';
+}
+function bindSoAdjust(box, reloadFn) {
+  box.querySelectorAll('[data-adjust]').forEach((b) => b.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const name = b.dataset.name, counted = b.dataset.counted;
+    if (!confirm('Sesuaikan stok "' + name + '" menjadi ' + counted + ' sesuai hasil SO?')) return;
+    try {
+      const res = await apiJSON('/api/so/' + b.dataset.adjust + '/adjust', {});
+      toast('Stok "' + name + '" disesuaikan menjadi ' + fmt(res.balance) + '.');
+      reloadFn();
+    } catch (err) { toast(err.message); }
+  }));
+}
+async function loadSoCurrent() {
+  if (!soSession) return;
+  const box = $('#so-current-list');
+  box.innerHTML = '<p class="muted">Memuat…</p>';
+  try {
+    const r = await api('/api/so?session_id=' + soSession.id);
+    if (!r.records.length) { box.innerHTML = '<p class="muted">Belum ada barang di SO ini.</p>'; return; }
+    box.innerHTML = r.records.map(soRecordRow).join('');
+    bindSoAdjust(box, loadSoCurrent);
+    // Perbarui hitungan barang di judul sesi.
+    $('#so-session-meta').textContent = fmtDateID(soSession.date) + ' • ' + r.records.length + ' barang • dimulai ' + timeOf(soSession.created_at) + ' WIB';
+  } catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; }
 }
 $('#so-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-so-tab]');
@@ -1730,30 +1815,26 @@ async function loadSo() {
   const box = $('#so-list');
   box.innerHTML = '<p class="muted">Memuat…</p>';
   try {
-    const r = await api('/api/so?date=' + date);
-    if (!r.records.length) { box.innerHTML = '<p class="muted">Belum ada history SO pada tanggal ini.</p>'; return; }
-    box.innerHTML = r.records.map((rec) => {
-      const diffTxt = (rec.diff > 0 ? '+' : '') + fmt(rec.diff);
-      const badge = rec.status === 'Sesuai'
-        ? '<span class="badge green">✅ Sesuai</span>'
-        : '<span class="badge red">⚠️ Selisih</span>';
-      const adjustBtn = (rec.diff !== 0 && !rec.adjusted && IS_ADMIN)
-        ? ' <button class="btn btn-small" data-adjust="' + rec.id + '" data-name="' + esc(rec.item_name) + '" data-counted="' + rec.counted + '">Sesuaikan stok</button>' : '';
-      const adjustedTag = rec.adjusted ? ' <span class="muted small">• Sudah disesuaikan</span>' : '';
-      const noteTxt = rec.note ? '<br>Keterangan: ' + esc(rec.note) : '';
-      return '<div class="row"><span class="r-stock">' + fmt(rec.counted) + '</span>'
-        + '<span class="r-name">' + esc(rec.item_name) + ' ' + badge + '</span>'
-        + '<div class="r-sub">' + esc(rec.fd_code || '') + ' • Sistem ' + fmt(rec.system_stock) + ' • SO ' + fmt(rec.counted) + ' • Selisih ' + diffTxt + adjustedTag + '<br>'
-        + fmtDateID(rec.date) + ' • ' + esc(rec.username || '-') + ' • ' + timeOf(rec.created_at) + ' WIB' + noteTxt + adjustBtn + '</div></div>';
-    }).join('');
-    box.querySelectorAll('[data-adjust]').forEach((b) => b.addEventListener('click', async () => {
-      const name = b.dataset.name, counted = b.dataset.counted;
-      if (!confirm('Sesuaikan stok "' + name + '" menjadi ' + counted + ' sesuai hasil SO?')) return;
+    const r = await api('/api/so/sessions?date=' + date);
+    const closed = r.sessions.filter((s) => s.status === 'closed');
+    if (!closed.length) { box.innerHTML = '<p class="muted">Belum ada history SO pada tanggal ini.</p>'; return; }
+    box.innerHTML = closed.map((s) => '<div class="row" data-so-session="' + s.id + '">'
+      + '<span class="r-stock">' + fmt(s.item_count) + ' <small>barang</small></span>'
+      + '<span class="r-name">' + esc(s.title) + '</span>'
+      + '<div class="r-sub">' + fmtDateID(s.date) + ' • dimulai ' + timeOf(s.created_at) + ' WIB'
+      + (s.closed_at ? ' • selesai ' + timeOf(s.closed_at) + ' WIB' : '') + ' • ketuk untuk lihat barang</div>'
+      + '<div class="so-session-items hidden" id="so-items-' + s.id + '"></div></div>').join('');
+    box.querySelectorAll('[data-so-session]').forEach((row) => row.addEventListener('click', async () => {
+      const id = row.dataset.soSession;
+      const itemsBox = $('#so-items-' + id);
+      if (!itemsBox.classList.contains('hidden')) { itemsBox.classList.add('hidden'); return; }
+      itemsBox.innerHTML = '<p class="muted">Memuat…</p>';
+      itemsBox.classList.remove('hidden');
       try {
-        const res = await apiJSON('/api/so/' + b.dataset.adjust + '/adjust', {});
-        toast('Stok "' + name + '" disesuaikan menjadi ' + fmt(res.balance) + '.');
-        loadSo();
-      } catch (e) { toast(e.message); }
+        const d = await api('/api/so/session/' + id);
+        itemsBox.innerHTML = d.records.length ? d.records.map(soRecordRow).join('') : '<p class="muted">Tidak ada barang di SO ini.</p>';
+        bindSoAdjust(itemsBox, loadSo);
+      } catch (e) { itemsBox.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; }
     }));
   } catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; }
 }

@@ -76,10 +76,25 @@ CREATE TABLE IF NOT EXISTS so_records (
   username TEXT DEFAULT '',
   adjusted INTEGER NOT NULL DEFAULT 0,
   note TEXT DEFAULT '',
+  session_id INTEGER,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_so_date ON so_records(date, id);
 CREATE INDEX IF NOT EXISTS idx_so_item ON so_records(item_id, date);
+CREATE INDEX IF NOT EXISTS idx_so_session ON so_records(session_id, id);
+-- Satu sesi SO = satu judul/keterangan (diisi sekali saat Buat SO), berisi
+-- banyak barang. Barang yang masih proses SO tersimpan di sesi yang masih
+-- terbuka dan baru pindah ke History SO setelah sesi diselesaikan.
+CREATE TABLE IF NOT EXISTS so_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL DEFAULT '',
+  date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL,
+  closed_at TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_so_sessions_date ON so_sessions(date, id);
+CREATE INDEX IF NOT EXISTS idx_so_sessions_status ON so_sessions(status);
 CREATE TABLE IF NOT EXISTS tools (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -204,6 +219,21 @@ for (const col of ['photo_hash TEXT DEFAULT \'\'', 'photo_hist TEXT DEFAULT \'\'
 {
   const has = db.prepare("SELECT COUNT(*) c FROM pragma_table_info('so_records') WHERE name = 'note'").get().c;
   if (!has) db.exec("ALTER TABLE so_records ADD COLUMN note TEXT DEFAULT ''");
+}
+
+// migrasi: sesi SO — satu judul untuk banyak barang. Catatan lama yang belum
+// punya sesi disatukan per (tanggal, keterangan) menjadi satu sesi tertutup,
+// supaya History SO menampilkan judul/keterangan seperti dulu.
+// ADD COLUMN saja; pengelompokan hanya menyentuh catatan dengan session_id NULL.
+{
+  const has = db.prepare("SELECT COUNT(*) c FROM pragma_table_info('so_records') WHERE name = 'session_id'").get().c;
+  if (!has) db.exec("ALTER TABLE so_records ADD COLUMN session_id INTEGER");
+  const groups = db.prepare("SELECT date, note FROM so_records WHERE session_id IS NULL GROUP BY date, note").all();
+  for (const g of groups) {
+    const title = (g.note || '').trim() || 'SO TANPA JUDUL';
+    const ins = db.prepare("INSERT INTO so_sessions (title, date, status, created_at) VALUES (?, ?, 'closed', ?)").run(title, g.date, new Date().toISOString());
+    db.prepare("UPDATE so_records SET session_id = ? WHERE session_id IS NULL AND date = ? AND note = ?").run(ins.lastInsertRowid, g.date, g.note);
+  }
 }
 
 // Indeks loans — dibuat di sini (setelah migrasi) supaya DB lama yang skema
@@ -1078,7 +1108,7 @@ function soRow(r) {
   return {
     id: r.id, item_id: r.item_id, item_name: r.item_name, fd_code: r.fd_code || '',
     date: r.date, counted: r.counted, system_stock: r.system_stock, diff: r.diff,
-    note: r.note || '',
+    note: r.note || '', session_id: r.session_id || null,
     status: soStatus(r.diff), current_stock: r.current_stock,
     username: r.username || '', adjusted: r.adjusted === 1, created_at: r.created_at,
   };
@@ -1087,12 +1117,69 @@ function soRecordById(id) {
   return db.prepare(`SELECT s.*, i.name AS item_name, i.fd_code, i.stock AS current_stock
     FROM so_records s JOIN items i ON i.id = s.item_id WHERE s.id = ?`).get(id);
 }
+function soSessionRow(s, count) {
+  return {
+    id: s.id, title: s.title, date: s.date, status: s.status,
+    created_at: s.created_at, closed_at: s.closed_at || '', item_count: count || 0,
+  };
+}
 
 app.get('/api/so', requireAuth, requireAdmin, (req, res) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : todayLocal();
-  const rows = db.prepare(`SELECT s.*, i.name AS item_name, i.fd_code, i.stock AS current_stock
-    FROM so_records s JOIN items i ON i.id = s.item_id WHERE s.date = ? ORDER BY s.created_at DESC, s.id DESC`).all(date);
+  const sid = parseInt(req.query.session_id || '', 10);
+  let rows;
+  if (!isNaN(sid)) {
+    rows = db.prepare(`SELECT s.*, i.name AS item_name, i.fd_code, i.stock AS current_stock
+      FROM so_records s JOIN items i ON i.id = s.item_id WHERE s.session_id = ? ORDER BY s.created_at ASC, s.id ASC`).all(sid);
+  } else {
+    rows = db.prepare(`SELECT s.*, i.name AS item_name, i.fd_code, i.stock AS current_stock
+      FROM so_records s JOIN items i ON i.id = s.item_id WHERE s.date = ? ORDER BY s.created_at DESC, s.id DESC`).all(date);
+  }
   ok(res, { date, records: rows.map(soRow) });
+});
+
+// daftar sesi SO pada satu tanggal, lengkap dengan jumlah barang per sesi
+app.get('/api/so/sessions', requireAuth, requireAdmin, (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : todayLocal();
+  const rows = db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM so_records r WHERE r.session_id = s.id) AS cnt
+    FROM so_sessions s WHERE s.date = ? ORDER BY CASE WHEN s.status = 'open' THEN 0 ELSE 1 END, s.created_at DESC, s.id DESC`).all(date);
+  ok(res, { date, sessions: rows.map((s) => soSessionRow(s, s.cnt)) });
+});
+
+// mulai sesi SO baru (judul diisi sekali saja); sesi lain yang masih terbuka
+// pada tanggal yang sama otomatis ditutup dan pindah ke History SO
+app.post('/api/so/sessions', requireAuth, requireAdmin, (req, res) => {
+  const title = String(req.body.title == null ? '' : req.body.title).trim().slice(0, 200);
+  if (!title) return fail(res, 400, 'Judul SO (keterangan) harus diisi.');
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body.date || '') ? req.body.date : todayLocal();
+  const s = withTx(() => {
+    db.prepare("UPDATE so_sessions SET status = 'closed', closed_at = ? WHERE status = 'open' AND date = ?").run(nowIso(), date);
+    const ins = db.prepare("INSERT INTO so_sessions (title, date, status, created_at) VALUES (?, ?, 'open', ?)").run(title, date, nowIso());
+    return db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(ins.lastInsertRowid);
+  });
+  ok(res, { session: soSessionRow(s, 0) });
+});
+
+// selesaikan sesi SO — sesinya pindah ke History SO
+app.post('/api/so/sessions/:id/close', requireAuth, requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const sess = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(id);
+  if (!sess) return fail(res, 404, 'Sesi SO tidak ditemukan.');
+  if (sess.status !== 'open') return fail(res, 400, 'Sesi SO sudah selesai.');
+  db.prepare("UPDATE so_sessions SET status = 'closed', closed_at = ? WHERE id = ?").run(nowIso(), id);
+  const done = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(id);
+  const cnt = db.prepare('SELECT COUNT(*) c FROM so_records WHERE session_id = ?').get(id).c;
+  ok(res, { session: soSessionRow(done, cnt) });
+});
+
+// detail satu sesi SO beserta barang-barangnya (dipakai saat History SO dibuka)
+app.get('/api/so/session/:id', requireAuth, requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const sess = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(id);
+  if (!sess) return fail(res, 404, 'Sesi SO tidak ditemukan.');
+  const rows = db.prepare(`SELECT s.*, i.name AS item_name, i.fd_code, i.stock AS current_stock
+    FROM so_records s JOIN items i ON i.id = s.item_id WHERE s.session_id = ? ORDER BY s.created_at ASC, s.id ASC`).all(id);
+  ok(res, { session: soSessionRow(sess, rows.length), records: rows.map(soRow) });
 });
 
 app.post('/api/so', requireAuth, requireAdmin, (req, res) => {
@@ -1119,9 +1206,21 @@ app.post('/api/so', requireAuth, requireAdmin, (req, res) => {
   // menurut server, sehingga SO yang dicatat sambil melihat tanggal lain
   // tidak muncul di daftar tanggal tersebut.
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body.date || '') ? req.body.date : todayLocal();
-  const note = String(req.body.note == null ? '' : req.body.note).trim().slice(0, 200);
-  const r = db.prepare(`INSERT INTO so_records (item_id, date, counted, system_stock, diff, username, adjusted, note, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?)`).run(item.id, date, counted, item.stock, diff, req.account.username, 0, note, nowIso());
+  // Catatan SO selalu masuk ke satu sesi yang masih terbuka; keterangannya
+  // mengikuti judul sesi (diisi sekali saat Buat SO), bukan per barang.
+  let note = String(req.body.note == null ? '' : req.body.note).trim().slice(0, 200);
+  let sessionId = null;
+  if (req.body.session_id !== undefined && req.body.session_id !== null && String(req.body.session_id) !== '') {
+    const sid = parseInt(req.body.session_id, 10);
+    if (isNaN(sid)) return fail(res, 400, 'Sesi SO tidak valid.');
+    const sess = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(sid);
+    if (!sess) return fail(res, 404, 'Sesi SO tidak ditemukan.');
+    if (sess.status !== 'open') return fail(res, 400, 'Sesi SO sudah selesai. Mulai SO baru.');
+    sessionId = sid;
+    note = sess.title;
+  }
+  const r = db.prepare(`INSERT INTO so_records (item_id, date, counted, system_stock, diff, username, adjusted, note, session_id, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(item.id, date, counted, item.stock, diff, req.account.username, 0, note, sessionId, nowIso());
   const rec = soRecordById(r.lastInsertRowid);
   ok(res, { record: soRow(rec), item: itemRow(item) });
 });
