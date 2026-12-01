@@ -201,12 +201,26 @@ async function loadDashboard() {
     $('#st-units').textContent = fmtQty(s.units);
     $('#st-low').textContent = fmt(s.low);
     $('#st-out').textContent = fmt(s.out);
+    // Angka "Stok habis" jadi merah bila ada yang habis — sekaligus tanda kartunya bisa dipencet.
+    $('#stat-out').classList.toggle('alert', s.out > 0);
     $('#st-racks').textContent = fmt(s.racks);
     $('#st-boxes').textContent = fmt(s.boxes);
   } catch (e) { /* diam */ }
   loadLoanAlert();
   if (IS_ADMIN) { loadOutHistory(); loadSupplierAlert(); }
 }
+// Kartu "Stok habis" di dashboard bisa dipencet — buka Inventaris dengan
+// filter stok habis, lengkap dengan kotak peringatan di atas daftar.
+function openOutOfStock() {
+  invFilter = 'out';
+  invSearch = '';
+  const s = $('#inv-search'); if (s) s.value = '';
+  syncIncompleteChip();
+  showView('inventory');
+  loadInventory();
+}
+$('#stat-out').addEventListener('click', openOutOfStock);
+$('#stat-out').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openOutOfStock(); } });
 // Kartu peringatan peminjaman terlambat — terlihat untuk Admin DAN User
 async function loadLoanAlert() {
   const box = $('#dash-loan-alert');
@@ -391,6 +405,14 @@ const invInfinite = createInfiniteList({
   fetchPage: async (page) => {
     const r = await api('/api/items?search=' + encodeURIComponent(invSearch) + '&filter=' + invFilter + '&page=' + page + '&perPage=50');
     $('#inv-count').textContent = fmtQty(r.total) + ' barang';
+    // Peringatan stok habis — tampil di atas daftar selama filter "Stok habis" aktif.
+    const ob = $('#inv-out-alert');
+    if (invFilter === 'out' && r.total > 0) {
+      ob.innerHTML = '⚠️ <b>Peringatan: ada ' + fmt(r.total) + ' barang stok habis.</b> Segera pesan / restock supaya tidak mengganggu produksi.';
+      ob.classList.remove('hidden');
+    } else {
+      ob.classList.add('hidden');
+    }
     // v29: chip "Belum lengkap (N)" — N = total global; sembunyikan bila 0 (kecuali filter sedang aktif).
     $('#inv-incomplete-count').textContent = fmt(r.incomplete || 0);
     $('#btn-inv-incomplete').classList.toggle('hidden', !(r.incomplete > 0) && invFilter !== 'incomplete');

@@ -180,7 +180,7 @@
         <div class="stat"><b id="st-items">0</b><span>Jenis barang</span></div>
         <div class="stat"><b id="st-units">0</b><span>Total unit</span></div>
         <div class="stat"><b id="st-low">0</b><span>Stok menipis</span></div>
-        <div class="stat"><b id="st-out">0</b><span>Stok habis</span></div>
+        <div class="stat" id="stat-out" role="button" tabindex="0" title="Ketuk untuk melihat barang stok habis"><b id="st-out">0</b><span>Stok habis</span></div>
       </div>
       <p class="muted small">🗄 <span id="st-racks">0</span> rak terpakai &nbsp;•&nbsp; 📦 <span id="st-boxes">0</span> jolly box terpakai</p>
 
@@ -221,6 +221,7 @@
     <!-- INVENTARIS -->
     <section id="view-inventory" class="view hidden">
       <h2>Inventaris</h2>
+      <div id="inv-out-alert" class="warn-box danger hidden"></div>
       <div class="toolbar">
         <input id="inv-search" type="search" placeholder="Cari nama / barcode / kode FD / rak / box…">
         <button class="btn btn-primary" id="btn-scan-inv"><svg class="ico"><use href="#ico-camera"/></svg> Scan</button>

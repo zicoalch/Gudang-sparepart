@@ -26,6 +26,7 @@ body {
 .small { font-size: 13px; }
 .error { color: var(--danger); font-weight: 600; }
 .warn-box { display: block; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin-top: 8px; font-size: 14px; line-height: 1.45; }
+.warn-box.danger { background: #fef2f2; border-color: #b91c1c; color: #7f1d1d; }
 a { color: var(--accent); }
 h1 { font-size: 24px; margin: 0 0 4px; }
 h2 { font-size: 20px; margin: 18px 0 8px; }
@@ -103,6 +104,9 @@ h2 .ico { width: 24px; height: 24px; vertical-align: -4px; }
 .stat { background: linear-gradient(180deg, var(--surface), var(--accent-soft)); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 6px; text-align: center; box-shadow: 0 2px 0 var(--border), 0 8px 18px rgba(2,132,199,.14); }
 .stat b { display: block; font-size: 26px; line-height: 1.1; color: var(--accent-strong); }
 .stat span { font-size: 12px; color: var(--muted); }
+.stat[role="button"] { cursor: pointer; }
+.stat[role="button"]:active { transform: translateY(1px); box-shadow: 0 1px 0 var(--border); }
+.stat.alert b { color: #b91c1c; }
 .date-row { display: flex; align-items: center; gap: 10px; margin: 14px 0; }
 .date-row label { margin: 0; }
 .date-row input { width: auto; margin: 0; }
