@@ -347,6 +347,21 @@ function todayLocal() {
   // sehingga catatan SO tersimpan di tanggal yang salah dan tidak muncul di daftar.
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
+function parseMoveDate(input) {
+  // Tanggal pengambilan BOLEH back-date (kemarin dst) — user sering mencatat
+  // pengambilan kemarin pada hari ini. Kosong = hari ini (perilaku lama).
+  // Yang tidak boleh: format bukan YYYY-MM-DD, tanggal kalender tidak valid,
+  // dan tanggal di masa depan (dibandingkan dengan hari ini di WIB).
+  if (input === undefined || input === null || String(input).trim() === '') return { date: todayLocal() };
+  const s = String(input).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return { error: 'Tanggal tidak valid (format YYYY-MM-DD).' };
+  const y = +m[1], mo = +m[2], d = +m[3];
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return { error: 'Tanggal tidak valid.' };
+  if (s > todayLocal()) return { error: 'Tanggal tidak boleh di masa depan.' };
+  return { date: s };
+}
 function timeWIB(iso) {
   // Jam (HH:MM) dalam WIB dari timestamp ISO (UTC). Jangan iris langsung dari
   // ISO — itu jam UTC, 7 jam lebih lambat dari WIB.
@@ -785,6 +800,8 @@ app.post('/api/take', requireAuth, (req, res) => {
   if (isNaN(itemId)) return fail(res, 400, 'Barang belum dipilih.');
   if (isNaN(qty) || qty <= 0) return fail(res, 400, 'Jumlah harus angka lebih dari 0.');
   if (!takenBy) return fail(res, 400, 'Nama pemakai wajib diisi.');
+  const parsed = parseMoveDate(req.body.date);
+  if (parsed.error) return fail(res, 400, parsed.error);
   const r = withTx(() => {
     const row = db.prepare('SELECT * FROM items WHERE id = ?').get(itemId);
     if (!row) return { error: 'Barang tidak ditemukan.' };
@@ -792,7 +809,7 @@ app.post('/api/take', requireAuth, (req, res) => {
     const next = round3(row.stock - qty);
     db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(next, nowIso(), itemId);
     db.prepare(`INSERT INTO moves (item_id, date, kind, qty, balance, machine, taken_by, note, created_at, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(itemId, todayLocal(), 'out', qty, next, machine, takenBy, 'Pengambilan', nowIso(), req.account.username);
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(itemId, parsed.date, 'out', qty, next, machine, takenBy, 'Pengambilan', nowIso(), req.account.username);
     return { balance: next, name: row.name };
   });
   if (r.error) return fail(res, 400, r.error);
@@ -875,9 +892,10 @@ app.delete('/api/takes/:id', requireAuth, requireAdmin, (req, res) => {
 });
 
 // Ubah SATU catatan pengambilan — Admin saja. Boleh ubah qty, nama pemakai,
-// mesin. Stok disesuaikan sebesar selisih qty (lama − baru); qty baru yang
-// lebih besar ditolak bila selisihnya melebihi stok tersedia. Id dan tanggal
-// asli tetap (UPDATE pada baris moves itu, bukan hapus + buat baru).
+// mesin, dan tanggal (untuk membetulkan back-date yang salah ketik).
+// Stok disesuaikan sebesar selisih qty (lama − baru); qty baru yang
+// lebih besar ditolak bila selisihnya melebihi stok tersedia. Id asli tetap
+// (UPDATE pada baris moves itu, bukan hapus + buat baru).
 app.put('/api/takes/:id', requireAuth, requireAdmin, (req, res) => {
   const id = parseInt(req.params.id, 10);
   const qty = parseQty(req.body.qty);
@@ -885,6 +903,13 @@ app.put('/api/takes/:id', requireAuth, requireAdmin, (req, res) => {
   const machine = upperName(req.body.machine);
   if (isNaN(qty) || qty <= 0) return fail(res, 400, 'Jumlah harus angka lebih dari 0.');
   if (!takenBy) return fail(res, 400, 'Nama pemakai wajib diisi.');
+  // tanggal hanya diubah bila dikirim (dan tidak kosong); kosong = biarkan tanggal lama.
+  let newDate = null;
+  if (req.body.date !== undefined && req.body.date !== null && String(req.body.date).trim() !== '') {
+    const parsed = parseMoveDate(req.body.date);
+    if (parsed.error) return fail(res, 400, parsed.error);
+    newDate = parsed.date;
+  }
   const r = withTx(() => {
     const row = db.prepare('SELECT * FROM moves WHERE id = ?').get(id);
     if (!row) return { error: 'Catatan pengambilan tidak ditemukan.', status: 404 };
@@ -898,7 +923,11 @@ app.put('/api/takes/:id', requireAuth, requireAdmin, (req, res) => {
       db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(next, nowIso(), row.item_id);
       db.prepare('UPDATE moves SET balance = balance + ? WHERE item_id = ? AND id > ?').run(delta, row.item_id, id);
     }
-    db.prepare('UPDATE moves SET qty = ?, machine = ?, taken_by = ?, balance = balance + ? WHERE id = ?').run(qty, machine, takenBy, delta, id);
+    if (newDate) {
+      db.prepare('UPDATE moves SET qty = ?, machine = ?, taken_by = ?, balance = balance + ?, date = ? WHERE id = ?').run(qty, machine, takenBy, delta, newDate, id);
+    } else {
+      db.prepare('UPDATE moves SET qty = ?, machine = ?, taken_by = ?, balance = balance + ? WHERE id = ?').run(qty, machine, takenBy, delta, id);
+    }
     return { balance: next };
   });
   if (r.error) return fail(res, r.status || 400, r.error);

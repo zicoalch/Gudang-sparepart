@@ -891,6 +891,22 @@ $('#btn-run-photo-search').addEventListener('click', async () => {
 });
 
 // ---------- ambil ----------
+// Tanggal hari ini (zona waktu perangkat = WIB di HP user) untuk field
+// tanggal Ambil: default hari ini, dan tidak boleh pilih masa depan.
+// Dipanggil tiap kali field Ambil ditampilkan — nilai yang sudah dipilih
+// user (mis. kemarin) tidak ditimpa.
+function setTakeDateDefault() {
+  const d = $('#take-date');
+  if (!d) return;
+  const t = localDate();
+  d.max = t;
+  if (!d.value) d.value = t;
+}
+// Jam dicatat hanya relevan bila tanggal pengambilan = tanggal dicatat;
+// untuk back-date, jam itu jam pencatatan (hari ini), bukan jam pengambilan.
+function moveTime(m) {
+  return localDate(new Date(m.created_at)) === m.date ? ' ' + timeOf(m.created_at) : '';
+}
 let lastTakeQuery = '';
 function selectTakeItem(item) {
   takeItem = item;
@@ -908,6 +924,7 @@ function selectTakeItem(item) {
     + '<div class="r-sub">' + esc(item.fd_code || '') + ' • Rak ' + esc(item.rack || '-') + ' • Shaf ' + esc(item.shelf || '-') + ' • Box ' + esc(item.jolly_box || '-') + '</div></div>';
   $('#take-item').classList.remove('hidden');
   $('#take-fields').classList.remove('hidden');
+  setTakeDateDefault();
   $('#take-qty').focus();
 }
 // ---------- deteksi TAP vs SCROLL pada saran (HP) ----------
@@ -1089,9 +1106,10 @@ $('#btn-save-take').addEventListener('click', async () => {
   const btn = $('#btn-save-take');
   btn.disabled = true;
   try {
-    const r = await apiJSON('/api/take', { itemId: takeItem.id, qty: $('#take-qty').value, machine: $('#take-machine').value, takenBy: $('#take-by').value });
+    const r = await apiJSON('/api/take', { itemId: takeItem.id, qty: $('#take-qty').value, machine: $('#take-machine').value, takenBy: $('#take-by').value, date: $('#take-date').value });
     toast('Pengambilan tersimpan. Stok "' + r.name + '" sisa ' + fmtQty(r.balance) + '.');
     $('#take-code').value = ''; $('#take-qty').value = '1'; $('#take-machine').value = ''; $('#take-by').value = '';
+    $('#take-date').value = localDate(); // kembali ke hari ini untuk pengambilan berikutnya
     $('#take-item').classList.add('hidden'); $('#take-fields').classList.add('hidden');
     $('#take-suggestions').classList.add('hidden');
     lastTakeQuery = '';
@@ -1117,7 +1135,7 @@ const takeInfinite = createInfiniteList({
       <button class="row" data-take="${m.id}">
         <span class="r-stock">−${fmtQty(m.qty)}</span>
         <span class="r-name">${esc(m.item_name)}</span>
-        <div class="r-sub">${esc(m.fd_code || '')} • ${esc(m.machine || '-')} • ${esc(m.taken_by || '-')} • ${fmtDateID(m.date)} ${timeOf(m.created_at)}</div>
+        <div class="r-sub">${esc(m.fd_code || '')} • ${esc(m.machine || '-')} • ${esc(m.taken_by || '-')} • ${fmtDateID(m.date)}${moveTime(m)}</div>
       </button>`).join(''),
       (b) => b.addEventListener('click', () => openTakeDetail(+b.dataset.take, 'take')));
   },
@@ -1145,7 +1163,7 @@ async function openTakeDetail(id, back) {
       + '<dt>Jumlah</dt><dd><b>−' + fmtQty(t.qty) + ' pcs</b></dd>'
       + '<dt>Dipakai di mesin</dt><dd>' + esc(t.machine || '-') + '</dd>'
       + '<dt>Nama pemakai</dt><dd>' + esc(t.taken_by || '-') + '</dd>'
-      + '<dt>Tanggal</dt><dd>' + fmtDateID(t.date) + ' ' + timeOf(t.created_at) + ' WIB</dd>'
+      + '<dt>Tanggal</dt><dd>' + fmtDateID(t.date) + (localDate(new Date(t.created_at)) === t.date ? ' ' + timeOf(t.created_at) + ' WIB' : ' <span class="muted small">(dicatat ' + fmtDateTimeLocal(t.created_at) + ' WIB)</span>') + '</dd>'
       + '<dt>Dicatat oleh</dt><dd>' + esc(t.created_by || '-') + '</dd>'
       + '<dt>Keterangan</dt><dd>' + esc(t.note || '-') + '</dd>'
       + '</dl>'
@@ -1157,6 +1175,7 @@ async function openTakeDetail(id, back) {
         + '<label>Jumlah *<input type="number" id="take-edit-qty" min="1" step="any" value="' + t.qty + '"></label>'
         + '<label>Dipakai di mesin<input id="take-edit-machine" value="' + esc(t.machine || '') + '" autocomplete="off"></label>'
         + '</div><label>Nama pemakai *<input id="take-edit-by" value="' + esc(t.taken_by || '') + '" autocomplete="off"></label>'
+        + '<label>Tanggal<input type="date" id="take-edit-date" value="' + t.date + '" max="' + localDate() + '"></label>'
         + '<p><button class="btn btn-primary" id="btn-save-take-edit">💾 Simpan perubahan</button> '
         + '<button class="btn" id="btn-cancel-take-edit">Batal</button></p></div>';
     } else if (!t.editable) {
@@ -1175,6 +1194,7 @@ async function openTakeDetail(id, back) {
             qty: $('#take-edit-qty').value,
             taken_by: $('#take-edit-by').value,
             machine: $('#take-edit-machine').value,
+            date: $('#take-edit-date').value,
           }, 'PUT');
           toast('Catatan diubah. Stok sekarang: ' + fmtQty(res.balance));
           loadTakeRecent();
@@ -2039,7 +2059,7 @@ const histInfinite = createInfiniteList({
       <button class="row" data-item="${m.item_id}">
         <span class="r-stock">${m.kind === 'in' ? '+' : '−'}${fmtQty(m.qty)}</span>
         <span class="r-name">${esc(m.item_name)}</span>
-        <div class="r-sub">${esc(m.note || (m.kind === 'in' ? 'Stok masuk' : 'Pengambilan'))} • ${esc(m.machine || '')} ${esc(m.taken_by || '')} • ${fmtDateID(m.date)} ${timeOf(m.created_at)} • Sisa ${fmtQty(m.balance)}</div>
+        <div class="r-sub">${esc(m.note || (m.kind === 'in' ? 'Stok masuk' : 'Pengambilan'))} • ${esc(m.machine || '')} ${esc(m.taken_by || '')} • ${fmtDateID(m.date)}${moveTime(m)} • Sisa ${fmtQty(m.balance)}</div>
       </button>`).join(''),
       (b) => b.addEventListener('click', () => openDetail(+b.dataset.item, 'history')));
   },
