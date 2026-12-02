@@ -3,6 +3,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
 const XLSX = require('xlsx');
@@ -2046,10 +2047,13 @@ app.post('/api/search/photo', requireAuth, async (req, res) => {
 });
 
 // ---------- backup & hapus semua data (Admin) ----------
-// Backup: satu file .xlsx berisi semua data (barang, riwayat, pinjaman alat,
-// pinjaman supplier, stock opname, tools) — pengaman sebelum hapus semua
-// data trial. Foto tersimpan sebagai data URI apa adanya di kolomnya.
-app.get('/api/admin/backup', requireAuth, requireAdmin, (req, res) => {
+// Workbook Excel backup: semua data (barang, riwayat, pinjaman alat,
+// pinjaman supplier, stock opname, tools). Dipakai endpoint .xlsx lama dan
+// sebagai data.xlsx di dalam Backup Lengkap (ZIP, v33).
+// Catatan: foto di Excel tersimpan sebagai data URI di sel, padahal sel
+// Excel maksimal 32.767 karakter — foto asli tidak terbaca utuh dari file
+// Excel. Foto yang utuh ada di folder foto/ pada Backup Lengkap.
+function buildBackupWorkbook() {
   const wb = XLSX.utils.book_new();
 
   const items = db.prepare('SELECT * FROM items ORDER BY id ASC').all();
@@ -2120,10 +2124,259 @@ app.get('/api/admin/backup', requireAuth, requireAdmin, (req, res) => {
   wsTools['!cols'] = [{ wch: 6 }, { wch: 30 }, { wch: 20 }, { wch: 16 }];
   XLSX.utils.book_append_sheet(wb, wsTools, 'Tools');
 
-  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  return wb;
+}
+
+app.get('/api/admin/backup', requireAuth, requireAdmin, (req, res) => {
+  const buf = XLSX.write(buildBackupWorkbook(), { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', 'attachment; filename="backup-gudang-' + todayLocal() + '.xlsx"');
   res.send(buf);
+});
+
+// ---------- Backup Lengkap (ZIP + foto, v33) ----------
+// Penulis ZIP mode "store" (tanpa kompresi): foto JPEG sudah terkompresi,
+// jadi store cukup dan tidak perlu dependensi baru. ZIP ditulis ke file
+// sementara per potongan supaya memori server tidak meledak.
+const CRC_TABLE = (() => {
+  const t = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c;
+  }
+  return t;
+})();
+function crc32Update(crc, buf) {
+  let c = crc ^ -1;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return c ^ -1;
+}
+function crc32(buf) { return crc32Update(0, buf) >>> 0; }
+function dosDateTime(d) {
+  const time = ((d.getHours() & 31) << 11) | ((d.getMinutes() & 63) << 5) | (Math.floor(d.getSeconds() / 2) & 31);
+  const date = ((Math.max(1980, d.getFullYear()) - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  return { time, date };
+}
+
+class ZipWriter {
+  constructor(fd) {
+    this.fd = fd;
+    this.offset = 0;
+    this.entries = [];
+    const now = dosDateTime(new Date());
+    this.time = now.time;
+    this.date = now.date;
+  }
+  write(buf) { fs.writeSync(this.fd, buf); this.offset += buf.length; }
+  localHeader(nameBuf, crc, size) {
+    const h = Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50, 0);
+    h.writeUInt16LE(20, 4);     // version needed
+    h.writeUInt16LE(0x0800, 6); // flag: nama file UTF-8
+    h.writeUInt16LE(0, 8);      // metode store
+    h.writeUInt16LE(this.time, 10);
+    h.writeUInt16LE(this.date, 12);
+    h.writeUInt32LE(crc >>> 0, 14);
+    h.writeUInt32LE(size >>> 0, 18);
+    h.writeUInt32LE(size >>> 0, 22);
+    h.writeUInt16LE(nameBuf.length, 26);
+    h.writeUInt16LE(0, 28);     // extra field kosong
+    this.write(h);
+    this.write(nameBuf);
+  }
+  addBuffer(name, buf) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const crc = crc32(buf);
+    const offset = this.offset;
+    this.localHeader(nameBuf, crc, buf.length);
+    this.write(buf);
+    this.entries.push({ nameBuf, crc, size: buf.length, offset });
+  }
+  addFile(name, filePath) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const size = fs.statSync(filePath).size;
+    const inFd = fs.openSync(filePath, 'r');
+    try {
+      const chunk = Buffer.alloc(1024 * 1024);
+      // lintasan 1: hitung CRC per potongan
+      let crc = 0;
+      let pos = 0;
+      let n;
+      while ((n = fs.readSync(inFd, chunk, 0, chunk.length, pos)) > 0) {
+        crc = crc32Update(crc, chunk.subarray(0, n));
+        pos += n;
+      }
+      crc = crc >>> 0;
+      const offset = this.offset;
+      this.localHeader(nameBuf, crc, size);
+      // lintasan 2: salin isi file
+      pos = 0;
+      while ((n = fs.readSync(inFd, chunk, 0, chunk.length, pos)) > 0) {
+        this.write(chunk.subarray(0, n));
+        pos += n;
+      }
+      this.entries.push({ nameBuf, crc, size, offset });
+    } finally { fs.closeSync(inFd); }
+  }
+  finish() {
+    const cdStart = this.offset;
+    for (const e of this.entries) {
+      const h = Buffer.alloc(46);
+      h.writeUInt32LE(0x02014b50, 0);
+      h.writeUInt16LE(20, 4);     // version made by
+      h.writeUInt16LE(20, 6);     // version needed
+      h.writeUInt16LE(0x0800, 8); // flag: nama file UTF-8
+      h.writeUInt16LE(0, 10);     // metode store
+      h.writeUInt16LE(this.time, 12);
+      h.writeUInt16LE(this.date, 14);
+      h.writeUInt32LE(e.crc >>> 0, 16);
+      h.writeUInt32LE(e.size >>> 0, 20);
+      h.writeUInt32LE(e.size >>> 0, 24);
+      h.writeUInt16LE(e.nameBuf.length, 28);
+      h.writeUInt32LE(0, 38);     // external attributes
+      h.writeUInt32LE(e.offset >>> 0, 42);
+      this.write(h);
+      this.write(e.nameBuf);
+    }
+    const cdSize = this.offset - cdStart;
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(this.entries.length, 8);
+    end.writeUInt16LE(this.entries.length, 10);
+    end.writeUInt32LE(cdSize >>> 0, 12);
+    end.writeUInt32LE(cdStart >>> 0, 16);
+    this.write(end);
+  }
+}
+
+function decodePhotoDataUri(s) {
+  const m = /^data:image\/([a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(String(s || '').trim());
+  if (!m) return null;
+  const mime = m[1].toLowerCase();
+  const ext = (mime === 'jpeg' || mime === 'jpg') ? 'jpg'
+    : mime === 'png' ? 'png'
+    : mime === 'webp' ? 'webp'
+    : mime === 'gif' ? 'gif' : 'jpg';
+  const buf = Buffer.from(m[2], 'base64');
+  if (!buf.length) return null;
+  return { buf, ext };
+}
+function sanitizeFileBase(s, fallback) {
+  const clean = String(s || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '');
+  return clean || fallback;
+}
+
+function buildBackupReadme(counts, photoFiles, returnFiles, skipped) {
+  const lines = [
+    'BACKUP LENGKAP GUDANG SPAREPART',
+    'Dibuat: ' + todayLocal() + ' pukul ' + new Date().toTimeString().slice(0, 8) + ' (waktu server)',
+    '',
+    'Isi backup ini:',
+    '- gudang.db — salinan utuh database aplikasi (barang, stok, riwayat, pinjaman, stock opname, akun).',
+    '- foto/ — semua foto barang sebagai file gambar terpisah (' + photoFiles + ' file). Nama file: <Kode FD>-<urutan>.jpg.',
+    '- foto-pengembalian/ — foto bukti pengembalian pinjaman (' + returnFiles + ' file).',
+    '- data.xlsx — data dalam bentuk Excel untuk dibaca/diperiksa. Foto di dalam Excel tidak terbaca utuh; foto utuhnya ada di folder foto/.',
+    '- README.txt — penjelasan ini.',
+    '',
+    'Jumlah data saat backup dibuat:',
+    '- Barang: ' + counts.items,
+    '- Foto barang: ' + counts.photos,
+    '- Riwayat keluar/masuk: ' + counts.moves,
+    '- Pinjaman alat: ' + counts.loans,
+    '- Pinjaman supplier: ' + counts.sloans,
+    '- Catatan stock opname: ' + counts.so,
+    '- Tools: ' + counts.tools,
+  ];
+  if (skipped > 0) lines.push('- Foto yang dilewati karena formatnya tidak terbaca: ' + skipped);
+  lines.push(
+    '',
+    'Cara memulihkan (restore):',
+    'Kirim file ZIP ini ke Jarvis. Pemulihan dilakukan lewat halaman khusus Admin sekali pakai yang Jarvis siapkan, sama seperti pola halaman reset. Jangan menimpa file database sendiri.',
+    '',
+    'Penting: file ini berisi seluruh data gudang termasuk akun login. Simpan baik-baik dan jangan dibagikan ke orang lain.',
+    ''
+  );
+  return lines.join('\n');
+}
+
+app.get('/api/admin/backup-zip', requireAuth, requireAdmin, (req, res) => {
+  const stamp = crypto.randomBytes(6).toString('hex');
+  const tmpDb = path.join(os.tmpdir(), 'gudang-backup-' + stamp + '.db');
+  const tmpZip = path.join(os.tmpdir(), 'gudang-backup-' + stamp + '.zip');
+  const cleanup = () => { for (const f of [tmpDb, tmpZip]) { try { fs.unlinkSync(f); } catch (_) {} } };
+  try {
+    // Snapshot database yang konsisten (isi WAL ikut terbawa). Path dibuat
+    // sendiri dari hex acak, jadi aman ditulis ke pernyataan SQL.
+    db.exec("VACUUM INTO '" + tmpDb.replace(/'/g, "''") + "'");
+
+    const counts = {
+      items: db.prepare('SELECT COUNT(*) c FROM items').get().c,
+      photos: db.prepare('SELECT COUNT(*) c FROM item_photos').get().c,
+      moves: db.prepare('SELECT COUNT(*) c FROM moves').get().c,
+      loans: db.prepare('SELECT COUNT(*) c FROM loans').get().c,
+      sloans: db.prepare('SELECT COUNT(*) c FROM supplier_loans').get().c,
+      so: db.prepare('SELECT COUNT(*) c FROM so_records').get().c,
+      tools: db.prepare('SELECT COUNT(*) c FROM tools').get().c,
+    };
+
+    let photoFiles = 0;
+    let returnFiles = 0;
+    let skipped = 0;
+    const fd = fs.openSync(tmpZip, 'w');
+    try {
+      const zip = new ZipWriter(fd);
+      zip.addFile('gudang.db', tmpDb);
+
+      const photos = db.prepare(`SELECT p.item_id, p.sort, p.photo, i.fd_code
+        FROM item_photos p JOIN items i ON i.id = p.item_id
+        ORDER BY p.item_id ASC, p.sort ASC, p.id ASC`).all();
+      const usedNames = new Set();
+      for (const p of photos) {
+        const dec = decodePhotoDataUri(p.photo);
+        if (!dec) { skipped++; continue; }
+        const base = sanitizeFileBase(p.fd_code, 'barang-' + p.item_id);
+        let name = 'foto/' + base + '-' + (p.sort + 1) + '.' + dec.ext;
+        if (usedNames.has(name)) name = 'foto/' + base + '-' + p.item_id + '-' + (p.sort + 1) + '.' + dec.ext;
+        usedNames.add(name);
+        zip.addBuffer(name, dec.buf);
+        photoFiles++;
+      }
+
+      const loanPhotos = db.prepare("SELECT id, return_photo FROM loans WHERE return_photo IS NOT NULL AND return_photo != '' ORDER BY id ASC").all();
+      for (const l of loanPhotos) {
+        const dec = decodePhotoDataUri(l.return_photo);
+        if (!dec) { skipped++; continue; }
+        zip.addBuffer('foto-pengembalian/pinjaman-alat-' + l.id + '.' + dec.ext, dec.buf);
+        returnFiles++;
+      }
+      const sloanPhotos = db.prepare("SELECT id, return_photo FROM supplier_loans WHERE return_photo IS NOT NULL AND return_photo != '' ORDER BY id ASC").all();
+      for (const s of sloanPhotos) {
+        const dec = decodePhotoDataUri(s.return_photo);
+        if (!dec) { skipped++; continue; }
+        zip.addBuffer('foto-pengembalian/pinjaman-supplier-' + s.id + '.' + dec.ext, dec.buf);
+        returnFiles++;
+      }
+
+      zip.addBuffer('data.xlsx', XLSX.write(buildBackupWorkbook(), { type: 'buffer', bookType: 'xlsx' }));
+      zip.addBuffer('README.txt', Buffer.from(buildBackupReadme(counts, photoFiles, returnFiles, skipped), 'utf8'));
+      zip.finish();
+    } finally { fs.closeSync(fd); }
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="backup-gudang-lengkap-' + todayLocal() + '.zip"');
+    const stream = fs.createReadStream(tmpZip);
+    stream.on('error', () => {
+      cleanup();
+      if (!res.headersSent) fail(res, 500, 'Gagal membaca file backup.');
+      else res.destroy();
+    });
+    res.on('close', cleanup);
+    stream.pipe(res);
+  } catch (e) {
+    cleanup();
+    return fail(res, 500, 'Gagal membuat backup lengkap: ' + e.message);
+  }
 });
 
 // Hapus SEMUA data sekali pakai (fresh start) — Admin saja. Endpoint ini
