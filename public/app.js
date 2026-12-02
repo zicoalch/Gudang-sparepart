@@ -667,17 +667,27 @@ function downscaleImage(file) {
     const img = new Image();
     img.onload = () => {
       try {
-        const MAX = 1024;
+        // v34: foto disimpan maks 800px, JPEG q72, target ≤260 rb char (~195 KB)
+        // supaya disk 0,5 GB muat jauh lebih banyak foto.
+        const MAX = 800, TARGET = 260000;
         let w = img.naturalWidth, h = img.naturalHeight;
         const scale = Math.min(1, MAX / Math.max(w, h));
         w = Math.max(1, Math.round(w * scale)); h = Math.max(1, Math.round(h * scale));
         const canvas = document.createElement('canvas');
-        canvas.width = w; canvas.height = h;
-        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        const encode = (cw, ch) => {
+          canvas.width = cw; canvas.height = ch;
+          canvas.getContext('2d').drawImage(img, 0, 0, cw, ch);
+          let q = 0.72, out = canvas.toDataURL('image/jpeg', q);
+          while (out.length > TARGET && q > 0.45) { q -= 0.08; out = canvas.toDataURL('image/jpeg', q); }
+          return out;
+        };
+        let out = encode(w, h);
+        while (out.length > TARGET && Math.max(w, h) > 480) {
+          w = Math.max(1, Math.round(w * 0.8)); h = Math.max(1, Math.round(h * 0.8));
+          out = encode(w, h);
+        }
         URL.revokeObjectURL(url);
-        let q = 0.82, out = canvas.toDataURL('image/jpeg', q);
-        while (out.length > 650000 && q > 0.4) { q -= 0.12; out = canvas.toDataURL('image/jpeg', q); }
-        if (out.length > 1500000) { reject(new Error('foto terlalu besar setelah dikompres')); return; }
+        if (out.length > 1200000) { reject(new Error('foto terlalu besar setelah dikompres')); return; }
         resolve(out);
       } catch (e) { URL.revokeObjectURL(url); reject(e); }
     };
@@ -2229,6 +2239,21 @@ async function loadAccount() {
   if (IS_ADMIN) { loadUsers(); }
   if (!deferredPrompt) $('#install-guide').classList.remove('hidden');
 }
+$('#btn-recompress').addEventListener('click', async () => {
+  if (!confirm('Kompres ulang semua foto lama yang masih besar?\n\nFoto diperkecil ke maks 800px — kualitas turun sedikit dan tidak bisa dibatalkan. Sebaiknya unduh Backup Lengkap dulu.')) return;
+  const btn = $('#btn-recompress'), out = $('#recompress-result');
+  btn.disabled = true; btn.textContent = 'Mengompres…';
+  try {
+    const r = await apiJSON('/api/admin/recompress-photos', {});
+    const mb = (n) => (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
+    out.textContent = r.shrunk > 0
+      ? 'Selesai: ' + r.shrunk + ' foto diperkecil, hemat ' + mb(r.savedBytes) + ' (dari ' + mb(r.beforeBytes) + ' jadi ' + mb(r.afterBytes) + ').'
+      : 'Tidak ada foto besar yang perlu dikompres — semua foto sudah kecil.';
+    out.classList.remove('hidden');
+    toast('Kompres foto selesai.');
+  } catch (e) { toast(e.message); }
+  btn.disabled = false; btn.textContent = '🗜 Kompres Ulang Foto Lama';
+});
 async function loadUsers() {
   try {
     const r = await api('/api/accounts');

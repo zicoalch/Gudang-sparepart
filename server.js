@@ -628,6 +628,24 @@ async function signatureForPhoto(dataUri) {
   if (!buf) return null;
   try { return await computePhotoSignature(buf); } catch (_) { return null; }
 }
+// v34: perkecil foto sebelum disimpan — maks 800px, JPEG q72 (turun ke q58
+// bila masih besar). Hanya foto yang data URI-nya melewati ambang yang
+// disentuh; foto kecil dibiarkan apa adanya. Gagal decode → foto asli.
+const PHOTO_SHRINK_THRESHOLD = 300000; // panjang data URI (~225 KB biner)
+async function shrinkPhoto(dataUri) {
+  if (!dataUri || typeof dataUri !== 'string' || dataUri.length <= PHOTO_SHRINK_THRESHOLD) return dataUri;
+  const buf = signatureFromDataUri(dataUri);
+  if (!buf) return dataUri;
+  try {
+    const img = await Jimp.read(buf);
+    const m = Math.max(img.bitmap.width, img.bitmap.height);
+    if (m > 800) img.resize(Math.max(1, Math.round(img.bitmap.width * 800 / m)), Math.max(1, Math.round(img.bitmap.height * 800 / m)));
+    img.quality(72);
+    let out = await img.getBase64Async(Jimp.MIME_JPEG);
+    if (out.length > PHOTO_SHRINK_THRESHOLD) { img.quality(58); out = await img.getBase64Async(Jimp.MIME_JPEG); }
+    return out.length < dataUri.length ? out : dataUri;
+  } catch (_) { return dataUri; }
+}
 function hammingHex(a, b) {
   let x = BigInt('0x' + a) ^ BigInt('0x' + b);
   let n = 0;
@@ -675,15 +693,16 @@ async function applyItemPhotos(itemId, photos) {
       plan.push({ keep: old });
     } else if (entry && typeof entry.data === 'string') {
       if (!entry.data.startsWith('data:image/')) return { error: 'Foto tidak valid.' };
-      if (entry.data.length > 1500000) return { error: 'Foto terlalu besar (maks ~1 MB setelah dikompres).' };
       plan.push({ data: entry.data });
     } else {
       return { error: 'Foto tidak valid.' };
     }
   }
-  // hitung sidik foto baru SEBELUM transaksi (async tidak boleh di dalam tx)
+  // perkecil foto baru + hitung sidiknya SEBELUM transaksi (async tidak boleh di dalam tx)
   for (const p of plan) {
     if (p.data) {
+      p.data = await shrinkPhoto(p.data);
+      if (p.data.length > 1500000) return { error: 'Foto terlalu besar (maks ~1 MB setelah dikompres).' };
       const sig = await signatureForPhoto(p.data);
       p.hash = sig ? sig.hash : '';
       p.hist = sig ? JSON.stringify(sig.hist) : '';
@@ -828,7 +847,8 @@ function validateItemInput(b) {
         photos.push({ id: pid });
       } else if (entry && typeof entry.data === 'string') {
         if (!entry.data.startsWith('data:image/')) return { error: 'Foto tidak valid.' };
-        if (entry.data.length > 1500000) return { error: 'Foto terlalu besar (maks ~1 MB setelah dikompres).' };
+        // batas kasar sebelum kompres server (v34); batas akhir dicek sesudah diperkecil
+        if (entry.data.length > 8000000) return { error: 'Foto terlalu besar.' };
         photos.push({ data: entry.data });
       } else {
         return { error: 'Foto tidak valid.' };
@@ -836,7 +856,7 @@ function validateItemInput(b) {
     }
   } else if (b.photo) {
     if (typeof b.photo !== 'string' || !b.photo.startsWith('data:image/')) return { error: 'Foto tidak valid.' };
-    if (b.photo.length > 1500000) return { error: 'Foto terlalu besar (maks ~1 MB setelah dikompres).' };
+    if (b.photo.length > 8000000) return { error: 'Foto terlalu besar.' };
     photos = [{ data: b.photo }];
   }
   return {
@@ -1158,18 +1178,19 @@ app.get('/api/loans/:id', requireAuth, (req, res) => {
   ok(res, { loan: loanRow(loan) });
 });
 
-app.post('/api/loans/:id/return', requireAuth, (req, res) => {
+app.post('/api/loans/:id/return', requireAuth, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   const photo = req.body.photo;
   if (!photo || typeof photo !== 'string' || !photo.startsWith('data:image/')) {
     return fail(res, 400, 'Foto bukti pengembalian wajib diisi.');
   }
-  if (photo.length > 1500000) return fail(res, 400, 'Foto terlalu besar (maks ~1 MB setelah dikompres).');
+  const shrunkPhoto = await shrinkPhoto(photo);
+  if (shrunkPhoto.length > 1500000) return fail(res, 400, 'Foto terlalu besar (maks ~1 MB setelah dikompres).');
   const loan = db.prepare('SELECT * FROM loans WHERE id = ?').get(id);
   if (!loan) return fail(res, 404, 'Pinjaman tidak ditemukan.');
   if (loan.status === 'dikembalikan') return fail(res, 400, 'Pinjaman ini sudah dikembalikan pada ' + (loan.returned_at || '').slice(0, 10) + '.');
   db.prepare(`UPDATE loans SET status = 'dikembalikan', returned_at = ?, returned_by = ?, return_photo = ? WHERE id = ?`)
-    .run(nowIso(), req.account.username, photo, id);
+    .run(nowIso(), req.account.username, shrunkPhoto, id);
   const out = loanById(id);
   ok(res, { loan: loanRow(out) });
 });
@@ -1310,13 +1331,14 @@ app.get('/api/supplier-loans/:id', requireAuth, requireAdmin, (req, res) => {
   ok(res, { loan: supplierLoanRow(loan) });
 });
 
-app.post('/api/supplier-loans/:id/return', requireAuth, requireAdmin, (req, res) => {
+app.post('/api/supplier-loans/:id/return', requireAuth, requireAdmin, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   const photo = req.body.photo;
   if (!photo || typeof photo !== 'string' || !photo.startsWith('data:image/')) {
     return fail(res, 400, 'Foto bukti pengembalian wajib diisi.');
   }
-  if (photo.length > 1500000) return fail(res, 400, 'Foto terlalu besar (maks ~1 MB setelah dikompres).');
+  const shrunkPhoto = await shrinkPhoto(photo);
+  if (shrunkPhoto.length > 1500000) return fail(res, 400, 'Foto terlalu besar (maks ~1 MB setelah dikompres).');
   const r = withTx(() => {
     const loan = db.prepare('SELECT * FROM supplier_loans WHERE id = ?').get(id);
     if (!loan) return { error: 'Peminjaman tidak ditemukan.', status: 404 };
@@ -1332,7 +1354,7 @@ app.post('/api/supplier-loans/:id/return', requireAuth, requireAdmin, (req, res)
         VALUES (?,?,?,?,?,?,?,?,?)`).run(item.id, todayLocal(), 'in', loan.qty, next, loan.purpose, loan.supplier, 'Kembali dari supplier', nowIso());
     }
     db.prepare(`UPDATE supplier_loans SET status = 'dikembalikan', returned_at = ?, returned_by = ?, return_photo = ? WHERE id = ?`)
-      .run(nowIso(), req.account.username, photo, id);
+      .run(nowIso(), req.account.username, shrunkPhoto, id);
     return { balance: next };
   });
   if (r.error) return fail(res, r.status || 400, r.error);
@@ -2377,6 +2399,43 @@ app.get('/api/admin/backup-zip', requireAuth, requireAdmin, (req, res) => {
     cleanup();
     return fail(res, 500, 'Gagal membuat backup lengkap: ' + e.message);
   }
+});
+
+// v34: kompres ulang foto lama yang masih besar (Admin). Foto barang +
+// foto bukti pengembalian di atas ambang diperkecil ke maks 800px/q72;
+// sidik foto dihitung ulang (dikosongkan → backfill mengisi lagi), foto
+// utama disinkronkan, lalu VACUUM supaya file database benar-benar menyusut.
+// Kualitas turun sedikit dan tidak bisa dibatalkan — UI meminta konfirmasi.
+app.post('/api/admin/recompress-photos', requireAuth, requireAdmin, async (req, res) => {
+  const rows = db.prepare('SELECT id, item_id, photo FROM item_photos WHERE LENGTH(photo) > ?').all(PHOTO_SHRINK_THRESHOLD);
+  const loanRows = db.prepare("SELECT id, return_photo FROM loans WHERE return_photo IS NOT NULL AND LENGTH(return_photo) > ?").all(PHOTO_SHRINK_THRESHOLD);
+  const sloanRows = db.prepare("SELECT id, return_photo FROM supplier_loans WHERE return_photo IS NOT NULL AND LENGTH(return_photo) > ?").all(PHOTO_SHRINK_THRESHOLD);
+  let shrunk = 0, beforeBytes = 0, afterBytes = 0;
+  const touchedItems = new Set();
+  for (const r of rows) {
+    const out = await shrinkPhoto(r.photo);
+    if (out === r.photo) continue;
+    beforeBytes += r.photo.length; afterBytes += out.length; shrunk++;
+    db.prepare('UPDATE item_photos SET photo = ?, photo_hash = NULL, photo_hist = NULL WHERE id = ?').run(out, r.id);
+    touchedItems.add(r.item_id);
+  }
+  for (const itemId of touchedItems) syncPrimaryPhoto(itemId);
+  for (const r of loanRows) {
+    const out = await shrinkPhoto(r.return_photo);
+    if (out === r.return_photo) continue;
+    beforeBytes += r.return_photo.length; afterBytes += out.length; shrunk++;
+    db.prepare('UPDATE loans SET return_photo = ? WHERE id = ?').run(out, r.id);
+  }
+  for (const r of sloanRows) {
+    const out = await shrinkPhoto(r.return_photo);
+    if (out === r.return_photo) continue;
+    beforeBytes += r.return_photo.length; afterBytes += out.length; shrunk++;
+    db.prepare('UPDATE supplier_loans SET return_photo = ? WHERE id = ?').run(out, r.id);
+  }
+  if (shrunk > 0) { try { db.exec('VACUUM'); } catch (_) {} }
+  // isi ulang sidik foto yang baru dikosongkan (bertahap; sisa menyusul di request berikutnya)
+  if (shrunk > 0) { try { await backfillPhotoHashes(); } catch (_) {} }
+  ok(res, { shrunk, beforeBytes, afterBytes, savedBytes: beforeBytes - afterBytes });
 });
 
 // Hapus SEMUA data sekali pakai (fresh start) — Admin saja. Endpoint ini
