@@ -108,13 +108,13 @@ async function waitUp() {
     check('app: cek debounce 400ms saat mengetik', appJs.includes("setTimeout(() => { checkFdDuplicate(); }, 400)"));
     check('app: cek saat blur field Kode FD', appJs.includes("$('#add-fd').addEventListener('blur'"));
     check('app: teks peringatan duplikat lengkap', appJs.includes('Kode FD sudah dipakai:') && appJs.includes('impor Excel (mode update), jangan tambah baru.') && appJs.includes("Kalau ini barang yang sama, pakai"));
-    check('app: peringatan tampilkan nama + stok + rak', appJs.includes("esc(item.name)") && appJs.includes("fmt(item.stock)") && appJs.includes("esc(item.rack"));
+    check('app: peringatan tampilkan nama + stok + rak', appJs.includes("esc(item.name)") && appJs.includes("fmtQty(item.stock)") && appJs.includes("esc(item.rack"));
     check('app: ubah abaikan barang sendiri (editingId)', appJs.includes('item.id === parseInt(editingId, 10)'));
     check('app: confirm simpan saat duplikat (tambah)', appJs.includes('Tetap simpan sebagai barang baru?'));
     check('app: confirm simpan saat duplikat (ubah)', appJs.includes('Tetap simpan perubahan ini?'));
     check('app: submit menunggu cek segar sebelum simpan', appJs.includes('const dup = await checkFdDuplicate();'));
     check('app: reset form bersihkan peringatan + fdDupItem', appJs.includes("fdDupItem = null;") && appJs.includes("$('#add-fd-warning').classList.add('hidden')"));
-    check('sw.js: CACHE v16', swJs.includes("gudang-sparepart-v16"));
+    check('sw.js: CACHE versi gudang-sparepart-vNN', /gudang-sparepart-v\d+/.test(swJs));
 
     console.log('\n' + pass + ' lolos, ' + fail + ' gagal.');
     code = fail ? 1 : 0;

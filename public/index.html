@@ -309,13 +309,13 @@
       <h2 id="add-title">Tambah Sparepart</h2>
       <form id="form-add" class="card form">
         <div class="photo-box">
-          <img id="add-photo-preview" class="hidden" alt="Foto sparepart">
+          <p class="photo-box-title">Foto sparepart <span class="muted small" id="photo-count-label">(0/8)</span></p>
+          <div id="add-photos-grid" class="photos-grid"></div>
           <div class="photo-actions">
             <label class="btn"><svg class="ico"><use href="#ico-camera"/></svg> Ambil foto <input type="file" id="add-photo-camera" accept="image/*" capture="environment" class="hidden"></label>
-            <label class="btn"><svg class="ico"><use href="#ico-image"/></svg> Dari galeri <input type="file" id="add-photo-gallery" accept="image/*" class="hidden"></label>
-            <button type="button" class="btn hidden" id="btn-photo-remove">Hapus foto</button>
+            <label class="btn"><svg class="ico"><use href="#ico-image"/></svg> Dari galeri <input type="file" id="add-photo-gallery" accept="image/*" multiple class="hidden"></label>
           </div>
-          <p class="muted small">Foto dikecilkan otomatis (maks 1024px, ~500 KB).</p>
+          <p class="muted small">Bisa beberapa foto (maks 8). Foto pertama jadi foto utama di daftar. Foto dikecilkan otomatis (maks 1024px, ~500 KB). Ketuk ✕ pada foto untuk menghapusnya.</p>
           <p id="photo-error" class="error hidden"></p>
         </div>
         <input type="hidden" id="add-id">

@@ -156,6 +156,19 @@ h2 .ico { width: 24px; height: 24px; vertical-align: -4px; }
 .form-footer { position: sticky; bottom: 0; background: var(--surface); padding: 10px 0 4px; }
 .photo-box img { max-width: 100%; max-height: 260px; border-radius: 12px; display: block; margin: 0 auto 10px; }
 .photo-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* v32: grid beberapa foto di form Tambah/Ubah */
+.photo-box-title { margin: 0 0 8px; font-weight: 700; }
+.photos-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+.photos-grid .muted { grid-column: 1 / -1; margin: 4px 0; }
+.photo-cell { position: relative; }
+.photo-cell img { width: 100%; height: 76px; object-fit: cover; border-radius: 10px; display: block; margin: 0; border: 1px solid var(--border); }
+.photo-remove { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 999px; border: none; background: rgba(220,38,38,.92); color: #fff; font-size: 14px; line-height: 1; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.photo-main-badge { position: absolute; left: 4px; bottom: 4px; background: rgba(2,132,199,.92); color: #fff; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+/* v32: strip thumbnail galeri di detail barang */
+.photo-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 8px; }
+.photo-thumb { flex: 0 0 auto; padding: 0; border: 2px solid transparent; border-radius: 10px; background: none; cursor: pointer; }
+.photo-thumb img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; display: block; }
+.photo-thumb.active { border-color: var(--accent); }
 .toolbar { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; align-items: center; }
 .toolbar input[type=search] { flex: 1; min-width: 180px; margin: 0; }
 .toolbar select { width: auto; margin: 0; }

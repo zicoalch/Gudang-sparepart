@@ -549,7 +549,24 @@ $('#btn-qr-print-all').addEventListener('click', async () => {
 $('#btn-add-from-inv').addEventListener('click', openAddForm);
 
 // ---------- tambah / ubah ----------
-let addPhotoData = ''; // base64 data URI (sudah dikecilkan)
+const MAX_PHOTOS = 8;
+// v32: daftar foto di form — entri {id, url} = foto lama, {data} = foto baru.
+// Urutan array = urutan tampil; foto pertama adalah foto utama.
+let addPhotos = [];
+function renderAddPhotos() {
+  const grid = $('#add-photos-grid');
+  $('#photo-count-label').textContent = '(' + addPhotos.length + '/' + MAX_PHOTOS + ')';
+  if (!addPhotos.length) { grid.innerHTML = '<p class="muted small">Belum ada foto.</p>'; return; }
+  grid.innerHTML = addPhotos.map((p, i) =>
+    '<div class="photo-cell"><img src="' + (p.data || p.url) + '" alt="Foto ' + (i + 1) + '">'
+    + (i === 0 ? '<span class="photo-main-badge">Utama</span>' : '')
+    + '<button type="button" class="photo-remove" data-photo-remove="' + i + '" aria-label="Hapus foto ' + (i + 1) + '">✕</button></div>'
+  ).join('');
+  grid.querySelectorAll('[data-photo-remove]').forEach((b) => b.addEventListener('click', () => {
+    addPhotos.splice(parseInt(b.dataset.photoRemove, 10), 1);
+    renderAddPhotos();
+  }));
+}
 let fdDupItem = null; // barang lain yang Kode FD-nya sama (peringatan duplikat)
 let fdCheckSeq = 0;   // penanda urutan cek, supaya hasil basi tidak menimpa hasil baru
 let fdCheckTimer = null;
@@ -562,10 +579,8 @@ function openAddForm() {
 function resetAddForm() {
   $('#form-add').reset();
   $('#add-id').value = '';
-  addPhotoData = '';
-  $('#add-photo-preview').classList.add('hidden');
-  $('#add-photo-preview').src = '';
-  $('#btn-photo-remove').classList.add('hidden');
+  addPhotos = [];
+  renderAddPhotos();
   $('#photo-error').classList.add('hidden');
   fdDupItem = null;
   $('#add-fd-warning').classList.add('hidden');
@@ -625,27 +640,25 @@ document.addEventListener('input', (e) => {
   try { t.setSelectionRange(s, en); } catch (_) {}
 }, true);
 $('#btn-cancel-add').addEventListener('click', () => showView(detailBack === 'detail' ? 'inventory' : (detailId ? 'detail' : 'inventory')));
-$('#btn-photo-remove').addEventListener('click', () => {
-  addPhotoData = '';
-  $('#add-photo-preview').classList.add('hidden');
-  $('#add-photo-preview').src = '';
-  $('#btn-photo-remove').classList.add('hidden');
-});
-
-async function handlePhotoFile(file) {
+async function handlePhotoFiles(files) {
   const errEl = $('#photo-error');
   errEl.classList.add('hidden');
-  if (!file) return;
-  if (!file.type.startsWith('image/')) { errEl.textContent = 'File harus berupa gambar.'; errEl.classList.remove('hidden'); return; }
-  try {
-    const dataUrl = await downscaleImage(file);
-    addPhotoData = dataUrl;
-    const img = $('#add-photo-preview');
-    img.src = dataUrl; img.classList.remove('hidden');
-    $('#btn-photo-remove').classList.remove('hidden');
-  } catch (e) {
-    errEl.textContent = 'Foto gagal diproses (' + e.message + '). Coba foto langsung dari kamera, bukan dari galeri.';
-    errEl.classList.remove('hidden');
+  if (!files || !files.length) return;
+  for (const file of files) {
+    if (addPhotos.length >= MAX_PHOTOS) {
+      errEl.textContent = 'Maksimal ' + MAX_PHOTOS + ' foto per barang.';
+      errEl.classList.remove('hidden');
+      break;
+    }
+    if (!file.type.startsWith('image/')) { errEl.textContent = 'File harus berupa gambar.'; errEl.classList.remove('hidden'); continue; }
+    try {
+      const dataUrl = await downscaleImage(file);
+      addPhotos.push({ data: dataUrl });
+      renderAddPhotos();
+    } catch (e) {
+      errEl.textContent = 'Foto gagal diproses (' + e.message + '). Coba foto langsung dari kamera, bukan dari galeri.';
+      errEl.classList.remove('hidden');
+    }
   }
 }
 function downscaleImage(file) {
@@ -672,8 +685,8 @@ function downscaleImage(file) {
     img.src = url;
   });
 }
-$('#add-photo-camera').addEventListener('change', (e) => handlePhotoFile(e.target.files[0]));
-$('#add-photo-gallery').addEventListener('change', (e) => handlePhotoFile(e.target.files[0]));
+$('#add-photo-camera').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; handlePhotoFiles(files); });
+$('#add-photo-gallery').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; handlePhotoFiles(files); });
 
 $('#form-add').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -694,7 +707,7 @@ $('#form-add').addEventListener('submit', async (e) => {
     stock: $('#add-stock').value, unit: $('#add-unit').value, rack: $('#add-rack').value,
     shelf: $('#add-shelf').value, jolly_box: $('#add-box').value,
     category: $('#add-category').value, notes: $('#add-notes').value,
-    photo: addPhotoData || undefined,
+    photos: addPhotos.map((p) => (p.id ? { id: p.id } : { data: p.data })),
   };
   try {
     if (id) { await apiJSON('/api/items/' + id, body, 'PUT'); toast('Perubahan tersimpan.'); }
@@ -715,7 +728,20 @@ async function openDetail(id, back) {
     const r = await api('/api/items/' + id);
     const it = r.item;
     let html = '<div class="card">';
-    if (it.photo) html += '<img class="detail-photo" src="' + it.photo + '" alt="Foto ' + esc(it.name) + '">';
+    // v32: galeri foto — foto besar + strip thumbnail; ketuk thumbnail untuk
+    // mengganti foto besar, ketuk foto besar untuk membuka ukuran penuh.
+    const photoList = (it.photos && it.photos.length)
+      ? it.photos.map((p) => '/api/items/' + it.id + '/photos/' + p.id)
+      : (it.photo ? [it.photo] : []);
+    if (photoList.length) {
+      html += '<a href="' + photoList[0] + '" target="_blank" rel="noopener" id="detail-photo-main-link"><img class="detail-photo" id="detail-photo-main" src="' + photoList[0] + '" alt="Foto ' + esc(it.name) + '"></a>';
+      if (photoList.length > 1) {
+        html += '<div class="photo-strip">' + photoList.map((u, i) =>
+          '<button type="button" class="photo-thumb' + (i === 0 ? ' active' : '') + '" data-photo-idx="' + i + '"><img src="' + u + '" alt="Foto ' + (i + 1) + '" loading="lazy"></button>'
+        ).join('') + '</div>'
+        + '<p class="muted small">' + photoList.length + ' foto — ketuk thumbnail untuk melihat, ketuk foto besar untuk ukuran penuh.</p>';
+      }
+    }
     html += '<h2 style="margin-top:0">' + esc(it.name) + '</h2>';
     // v29: catatan merah bila data belum lengkap (dihitung dari data — hilang otomatis saat terisi).
     const miss = missingFields(it);
@@ -786,6 +812,13 @@ async function openDetail(id, back) {
       html += '</tbody></table></div>';
     }
     box.innerHTML = html;
+    // galeri: ketuk thumbnail mengganti foto besar + tautan ukuran penuh
+    box.querySelectorAll('[data-photo-idx]').forEach((b) => b.addEventListener('click', () => {
+      const u = photoList[parseInt(b.dataset.photoIdx, 10)];
+      $('#detail-photo-main').src = u;
+      $('#detail-photo-main-link').href = u;
+      box.querySelectorAll('[data-photo-idx]').forEach((x) => x.classList.toggle('active', x === b));
+    }));
     $('#btn-take-this').addEventListener('click', () => {
       $('#take-code').value = it.fd_code || it.barcode || '';
       showView('take');
@@ -830,12 +863,11 @@ function fillEditForm(it) {
   $('#add-box').value = it.jolly_box || '';
   $('#add-category').value = it.category || '';
   $('#add-notes').value = it.notes || '';
-  if (it.photo) {
-    addPhotoData = it.photo;
-    const img = $('#add-photo-preview');
-    img.src = it.photo; img.classList.remove('hidden');
-    $('#btn-photo-remove').classList.remove('hidden');
-  }
+  // v32: muat semua foto yang ada ke grid form (foto lama tampil lewat URL-nya)
+  addPhotos = (it.photos && it.photos.length)
+    ? it.photos.map((p) => ({ id: p.id, url: '/api/items/' + it.id + '/photos/' + p.id }))
+    : (it.photo ? [{ data: it.photo }] : []);
+  renderAddPhotos();
   showView('add');
 }
 

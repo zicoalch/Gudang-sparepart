@@ -52,6 +52,21 @@ CREATE TABLE IF NOT EXISTS items (
 CREATE INDEX IF NOT EXISTS idx_items_fd ON items(fd_code);
 CREATE INDEX IF NOT EXISTS idx_items_barcode ON items(barcode);
 CREATE INDEX IF NOT EXISTS idx_items_name ON items(name);
+-- v32: satu barang boleh punya BEBERAPA foto (Admin menambah lewat form
+-- Tambah/Ubah). Foto pertama (sort terkecil) adalah foto utama: disalin ke
+-- items.photo/photo_hash/photo_hist supaya thumbnail inventaris, Cari pakai
+-- Foto, dan backup lama tetap bekerja. Tabel baru + indeksnya aman dibuat
+-- di blok skema karena tabel dan kolomnya lahir bersamaan.
+CREATE TABLE IF NOT EXISTS item_photos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  photo TEXT NOT NULL,
+  photo_hash TEXT DEFAULT '',
+  photo_hist TEXT DEFAULT '',
+  sort INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_item_photos_item ON item_photos(item_id, sort, id);
 CREATE TABLE IF NOT EXISTS moves (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
@@ -151,6 +166,17 @@ for (const col of ['photo_hash TEXT DEFAULT \'\'', 'photo_hist TEXT DEFAULT \'\'
   const name = col.split(' ')[0];
   const has = db.prepare("SELECT COUNT(*) c FROM pragma_table_info('items') WHERE name = ?").get(name).c;
   if (!has) db.exec('ALTER TABLE items ADD COLUMN ' + col);
+}
+
+// migrasi v32 multi-foto: foto lama di items.photo dipindah menjadi foto
+// pertama di item_photos (sekali saja per barang — barang yang sudah punya
+// baris item_photos dilewati, jadi boot ulang tidak menduplikasi).
+{
+  const rows = db.prepare(`SELECT i.id, i.photo, i.photo_hash, i.photo_hist FROM items i
+    WHERE i.photo IS NOT NULL AND TRIM(i.photo) != ''
+      AND NOT EXISTS (SELECT 1 FROM item_photos p WHERE p.item_id = i.id)`).all();
+  const ins = db.prepare('INSERT INTO item_photos (item_id, photo, photo_hash, photo_hist, sort, created_at) VALUES (?,?,?,?,0,?)');
+  for (const r of rows) ins.run(r.id, r.photo, r.photo_hash || '', r.photo_hist || '', new Date().toISOString());
 }
 
 // migrasi loans lama (item_id -> tool_id): peminjaman tools kini berbasis nama
@@ -529,7 +555,7 @@ app.get('/api/stats', requireAuth, (req, res) => {
   const out = db.prepare('SELECT COUNT(*) c FROM items WHERE stock <= 0').get().c;
   const racks = db.prepare("SELECT COUNT(DISTINCT rack) c FROM items WHERE rack IS NOT NULL AND trim(rack) != ''").get().c;
   const boxes = db.prepare("SELECT COUNT(DISTINCT jolly_box) c FROM items WHERE jolly_box IS NOT NULL AND trim(jolly_box) != ''").get().c;
-  const withPhoto = db.prepare("SELECT COUNT(*) c FROM items WHERE photo IS NOT NULL AND trim(photo) != ''").get().c;
+  const withPhoto = db.prepare('SELECT COUNT(DISTINCT item_id) c FROM item_photos').get().c;
   // jumlah per tabel lain — dipakai kartu konfirmasi "Hapus Semua Data"
   const moves = db.prepare('SELECT COUNT(*) c FROM moves').get().c;
   const loans = db.prepare('SELECT COUNT(*) c FROM loans').get().c;
@@ -614,27 +640,102 @@ function photoScore(query, stored) {
   for (let i = 0; i < 64; i++) inter += Math.min(query.hist[i], hist[i]);
   return 0.4 * (1 - ham / 64) + 0.6 * inter;
 }
-// Backfill bertahap: hitung sidik untuk barang berfoto yang belum punya hash.
+// ---------- foto barang (v32: beberapa foto per barang) ----------
+const MAX_PHOTOS = 8; // batas foto per barang
+function itemPhotos(itemId) {
+  return db.prepare('SELECT id, photo, photo_hash, photo_hist FROM item_photos WHERE item_id = ? ORDER BY sort ASC, id ASC').all(itemId);
+}
+// Foto utama = foto pertama; items.photo/photo_hash/photo_hist selalu
+// disamakan dengannya supaya thumbnail, Cari pakai Foto, dan backup lama
+// tidak berubah perilaku. Tanpa foto -> ketiganya dikosongkan.
+function syncPrimaryPhoto(itemId) {
+  const first = db.prepare('SELECT photo, photo_hash, photo_hist FROM item_photos WHERE item_id = ? ORDER BY sort ASC, id ASC LIMIT 1').get(itemId);
+  if (first) {
+    db.prepare('UPDATE items SET photo = ?, photo_hash = ?, photo_hist = ? WHERE id = ?')
+      .run(first.photo, first.photo_hash || '', first.photo_hist || '', itemId);
+  } else {
+    db.prepare("UPDATE items SET photo = '', photo_hash = '', photo_hist = '' WHERE id = ?").run(itemId);
+  }
+}
+// Terapkan daftar foto dari form: entri {id} = foto lama yang dipertahankan
+// (harus milik barang ini), entri {data} = foto baru (data URI). Urutan
+// array = urutan tampil. Foto lama yang tidak disebut dihapus. Mengembalikan
+// {error} bila ada entri tidak valid. Sidik foto baru dihitung di sini.
+async function applyItemPhotos(itemId, photos) {
+  if (!Array.isArray(photos)) return { error: 'Daftar foto tidak valid.' };
+  if (photos.length > MAX_PHOTOS) return { error: 'Maksimal ' + MAX_PHOTOS + ' foto per barang.' };
+  const existing = itemPhotos(itemId);
+  const byId = new Map(existing.map((p) => [p.id, p]));
+  const plan = [];
+  for (const entry of photos) {
+    if (entry && entry.id != null) {
+      const old = byId.get(parseInt(entry.id, 10));
+      if (!old) return { error: 'Foto lama tidak ditemukan untuk barang ini.' };
+      plan.push({ keep: old });
+    } else if (entry && typeof entry.data === 'string') {
+      if (!entry.data.startsWith('data:image/')) return { error: 'Foto tidak valid.' };
+      if (entry.data.length > 1500000) return { error: 'Foto terlalu besar (maks ~1 MB setelah dikompres).' };
+      plan.push({ data: entry.data });
+    } else {
+      return { error: 'Foto tidak valid.' };
+    }
+  }
+  // hitung sidik foto baru SEBELUM transaksi (async tidak boleh di dalam tx)
+  for (const p of plan) {
+    if (p.data) {
+      const sig = await signatureForPhoto(p.data);
+      p.hash = sig ? sig.hash : '';
+      p.hist = sig ? JSON.stringify(sig.hist) : '';
+    }
+  }
+  withTx(() => {
+    const keepIds = new Set(plan.filter((p) => p.keep).map((p) => p.keep.id));
+    for (const old of existing) {
+      if (!keepIds.has(old.id)) db.prepare('DELETE FROM item_photos WHERE id = ?').run(old.id);
+    }
+    plan.forEach((p, i) => {
+      if (p.keep) db.prepare('UPDATE item_photos SET sort = ? WHERE id = ?').run(i, p.keep.id);
+      else db.prepare('INSERT INTO item_photos (item_id, photo, photo_hash, photo_hist, sort, created_at) VALUES (?,?,?,?,?,?)')
+        .run(itemId, p.data, p.hash, p.hist, i, nowIso());
+    });
+    syncPrimaryPhoto(itemId);
+  });
+  return {};
+}
+
+// Backfill bertahap: hitung sidik untuk foto yang belum punya hash.
 // Dibatasi 25 per panggilan supaya satu request tidak terlalu lama; foto yang
 // gagal di-decode ditandai 'ERR' agar tidak diulang terus. Kembalikan jumlah
-// yang masih tertunda.
+// yang masih tertunda. (v32: bekerja di item_photos; foto utama yang baru
+// ter-hash ikut disinkronkan ke items.)
 async function backfillPhotoHashes() {
-  const rows = db.prepare("SELECT id, photo FROM items WHERE photo != '' AND (photo_hash IS NULL OR photo_hash = '') LIMIT 25").all();
+  // jaring pengaman: barang yang items.photo-nya terisi tapi belum punya
+  // baris item_photos (mis. data lama yang masuk setelah boot) dipindah
+  // dulu seperti migrasi v32, supaya ikut ter-hash dan terhitung.
+  const legacy = db.prepare(`SELECT i.id, i.photo, i.photo_hash, i.photo_hist FROM items i
+    WHERE i.photo IS NOT NULL AND TRIM(i.photo) != ''
+      AND NOT EXISTS (SELECT 1 FROM item_photos p WHERE p.item_id = i.id)`).all();
+  const insLegacy = db.prepare('INSERT INTO item_photos (item_id, photo, photo_hash, photo_hist, sort, created_at) VALUES (?,?,?,?,0,?)');
+  for (const r of legacy) insLegacy.run(r.id, r.photo, r.photo_hash || '', r.photo_hist || '', nowIso());
+  const rows = db.prepare("SELECT id, item_id, photo FROM item_photos WHERE photo_hash IS NULL OR photo_hash = '' LIMIT 25").all();
   for (const r of rows) {
     const sig = await signatureForPhoto(r.photo);
-    if (sig) db.prepare('UPDATE items SET photo_hash = ?, photo_hist = ? WHERE id = ?').run(sig.hash, JSON.stringify(sig.hist), r.id);
-    else db.prepare("UPDATE items SET photo_hash = 'ERR' WHERE id = ?").run(r.id);
+    if (sig) db.prepare('UPDATE item_photos SET photo_hash = ?, photo_hist = ? WHERE id = ?').run(sig.hash, JSON.stringify(sig.hist), r.id);
+    else db.prepare("UPDATE item_photos SET photo_hash = 'ERR' WHERE id = ?").run(r.id);
+    syncPrimaryPhoto(r.item_id);
   }
-  return db.prepare("SELECT COUNT(*) c FROM items WHERE photo != '' AND (photo_hash IS NULL OR photo_hash = '')").get().c;
+  return db.prepare("SELECT COUNT(*) c FROM item_photos WHERE photo_hash IS NULL OR photo_hash = ''").get().c;
 }
 
 // ---------- barang ----------
 function itemRow(r) {
+  const photoCount = r.photo_count != null ? r.photo_count
+    : db.prepare('SELECT COUNT(*) c FROM item_photos WHERE item_id = ?').get(r.id).c;
   return {
     id: r.id, name: r.name, barcode: r.barcode || '', fd_code: r.fd_code || '',
     stock: r.stock, rack: r.rack || '', unit: r.unit || 'PCS', shelf: r.shelf || '',
     jolly_box: r.jolly_box || '', category: r.category || '', notes: r.notes || '',
-    hasPhoto: !!r.photo, created_at: r.created_at, updated_at: r.updated_at,
+    hasPhoto: photoCount > 0, photoCount, created_at: r.created_at, updated_at: r.updated_at,
     usage: usageStats(r.id, r.stock),
   };
 }
@@ -662,7 +763,7 @@ app.get('/api/items', requireAuth, (req, res) => {
   if (filter === 'incomplete') where.push(INCOMPLETE_SQL);
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const total = db.prepare('SELECT COUNT(*) c FROM items ' + w).get(...params).c;
-  const rows = db.prepare(`SELECT * FROM items ${w} ORDER BY name ASC LIMIT ? OFFSET ?`).all(...params, perPage, (page - 1) * perPage);
+  const rows = db.prepare(`SELECT *, (SELECT COUNT(*) FROM item_photos p WHERE p.item_id = items.id) AS photo_count FROM items ${w} ORDER BY name ASC LIMIT ? OFFSET ?`).all(...params, perPage, (page - 1) * perPage);
   ok(res, { items: rows.map(itemRow), total, incomplete, page, perPage, pages: Math.max(1, Math.ceil(total / perPage)) });
 });
 
@@ -680,6 +781,10 @@ app.get('/api/items/:id', requireAuth, (req, res) => {
   const row = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
   if (!row) return fail(res, 404, 'Barang tidak ditemukan.');
   const item = itemRow(row);
+  // v32: daftar foto (id saja — gambarnya diambil lewat
+  // /api/items/:id/photos/:photoId supaya respons detail tetap ringan).
+  // item.photo (foto utama) tetap disertakan untuk kompatibilitas lama.
+  item.photos = itemPhotos(id).map((p) => ({ id: p.id }));
   if (row.photo) item.photo = row.photo;
   // kartu stok: pergerakan dikelompokkan per tanggal (terbaru dulu)
   const moves = db.prepare('SELECT * FROM moves WHERE item_id = ? ORDER BY date DESC, id DESC').all(id);
@@ -706,18 +811,39 @@ function validateItemInput(b) {
   if (!name) return { error: 'Nama sparepart wajib diisi.' };
   const stock = parseQty(b.stock);
   if (isNaN(stock) || stock < 0) return { error: 'Stok harus angka 0 atau lebih.' };
-  let photo = '';
-  if (b.photo) {
+  // v32: photos = daftar terurut [{id} foto lama | {data} foto baru].
+  // Kompatibilitas: field lama `photo` (satu data URI) diperlakukan sebagai
+  // satu foto baru. photos null = form tidak mengirim foto sama sekali
+  // (PUT: foto lama dipertahankan; POST: tanpa foto).
+  let photos = null;
+  if (b.photos !== undefined) {
+    if (!Array.isArray(b.photos)) return { error: 'Daftar foto tidak valid.' };
+    if (b.photos.length > MAX_PHOTOS) return { error: 'Maksimal ' + MAX_PHOTOS + ' foto per barang.' };
+    photos = [];
+    for (const entry of b.photos) {
+      if (entry && entry.id != null) {
+        const pid = parseInt(entry.id, 10);
+        if (isNaN(pid)) return { error: 'Foto tidak valid.' };
+        photos.push({ id: pid });
+      } else if (entry && typeof entry.data === 'string') {
+        if (!entry.data.startsWith('data:image/')) return { error: 'Foto tidak valid.' };
+        if (entry.data.length > 1500000) return { error: 'Foto terlalu besar (maks ~1 MB setelah dikompres).' };
+        photos.push({ data: entry.data });
+      } else {
+        return { error: 'Foto tidak valid.' };
+      }
+    }
+  } else if (b.photo) {
     if (typeof b.photo !== 'string' || !b.photo.startsWith('data:image/')) return { error: 'Foto tidak valid.' };
     if (b.photo.length > 1500000) return { error: 'Foto terlalu besar (maks ~1 MB setelah dikompres).' };
-    photo = b.photo;
+    photos = [{ data: b.photo }];
   }
   return {
     data: {
       name, barcode: upperName(b.barcode), fd_code: upperName(b.fd_code),
       stock, rack: upperName(b.rack), unit: upperName(b.unit) || 'PCS',
       shelf: upperName(b.shelf), jolly_box: upperName(b.jolly_box),
-      category: upperName(b.category), notes: upperName(b.notes), photo,
+      category: upperName(b.category), notes: upperName(b.notes), photos,
     },
   };
 }
@@ -726,18 +852,20 @@ app.post('/api/items', requireAuth, requireAdmin, async (req, res) => {
   const v = validateItemInput(req.body);
   if (v.error) return fail(res, 400, v.error);
   const d = v.data;
-  // sidik foto dihitung sekali saat foto diunggah
-  const sig = d.photo ? await signatureForPhoto(d.photo) : null;
   const r = withTx(() => {
     const ins = db.prepare(`INSERT INTO items (name, barcode, fd_code, stock, rack, unit, shelf, jolly_box, category, notes, photo, photo_hash, photo_hist, created_at, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(d.name, d.barcode, d.fd_code, d.stock, d.rack, d.unit, d.shelf, d.jolly_box, d.category, d.notes, d.photo, sig ? sig.hash : '', sig ? JSON.stringify(sig.hist) : '', nowIso(), nowIso());
+      .run(d.name, d.barcode, d.fd_code, d.stock, d.rack, d.unit, d.shelf, d.jolly_box, d.category, d.notes, '', '', '', nowIso(), nowIso());
     if (d.stock > 0) {
       db.prepare(`INSERT INTO moves (item_id, date, kind, qty, balance, machine, taken_by, note, created_at)
         VALUES (?,?,?,?,?,?,?,?,?)`).run(ins.lastInsertRowid, todayLocal(), 'in', d.stock, d.stock, '', '', 'Stok awal', nowIso());
     }
     return ins.lastInsertRowid;
   });
+  if (d.photos && d.photos.length) {
+    const pr = await applyItemPhotos(r, d.photos);
+    if (pr.error) return fail(res, 400, pr.error);
+  }
   ok(res, { id: r });
 });
 
@@ -748,17 +876,15 @@ app.put('/api/items/:id', requireAuth, requireAdmin, async (req, res) => {
   const v = validateItemInput(req.body);
   if (v.error) return fail(res, 400, v.error);
   const d = v.data;
-  // ATURAN PENTING: tanpa foto baru, foto lama TIDAK BOLEH hilang
-  const photo = d.photo || row.photo;
-  // foto baru (berbeda dari yang tersimpan) -> hitung ulang sidiknya
-  let photoHash = row.photo_hash || '', photoHist = row.photo_hist || '';
-  if (d.photo && d.photo !== row.photo) {
-    const sig = await signatureForPhoto(d.photo);
-    if (sig) { photoHash = sig.hash; photoHist = JSON.stringify(sig.hist); }
-    else { photoHash = ''; photoHist = ''; }
+  db.prepare(`UPDATE items SET name=?, barcode=?, fd_code=?, stock=?, rack=?, unit=?, shelf=?, jolly_box=?, category=?, notes=?, updated_at=? WHERE id=?`)
+    .run(d.name, d.barcode, d.fd_code, d.stock, d.rack, d.unit, d.shelf, d.jolly_box, d.category, d.notes, nowIso(), id);
+  // ATURAN PENTING: tanpa daftar foto dari form, foto lama TIDAK BOLEH hilang.
+  // Bila daftar dikirim, daftar itu adalah keadaan akhir (foto lama yang
+  // tidak disebut = dihapus Admin lewat tombol ✕ di form).
+  if (d.photos !== null) {
+    const pr = await applyItemPhotos(id, d.photos);
+    if (pr.error) return fail(res, 400, pr.error);
   }
-  db.prepare(`UPDATE items SET name=?, barcode=?, fd_code=?, stock=?, rack=?, unit=?, shelf=?, jolly_box=?, category=?, notes=?, photo=?, photo_hash=?, photo_hist=?, updated_at=? WHERE id=?`)
-    .run(d.name, d.barcode, d.fd_code, d.stock, d.rack, d.unit, d.shelf, d.jolly_box, d.category, d.notes, photo, photoHash, photoHist, nowIso(), id);
   ok(res, { id });
 });
 
@@ -1849,14 +1975,29 @@ app.get('/api/items/:id/qr', requireAuth, async (req, res) => {
   }
 });
 
-// foto barang (thumbnail untuk hasil "Cari pakai Foto")
+// foto barang (thumbnail untuk hasil "Cari pakai Foto") — foto utama (pertama)
 app.get('/api/items/:id/photo', requireAuth, (req, res) => {
   const id = parseInt(req.params.id, 10);
-  const row = db.prepare('SELECT photo FROM items WHERE id = ?').get(id);
-  if (!row || !row.photo) return fail(res, 404, 'Barang ini belum punya foto.');
-  const buf = signatureFromDataUri(row.photo);
+  const p = db.prepare('SELECT photo FROM item_photos WHERE item_id = ? ORDER BY sort ASC, id ASC LIMIT 1').get(id);
+  const dataUri = p ? p.photo : (db.prepare('SELECT photo FROM items WHERE id = ?').get(id) || {}).photo;
+  if (!dataUri) return fail(res, 404, 'Barang ini belum punya foto.');
+  const buf = signatureFromDataUri(dataUri);
   if (!buf) return fail(res, 404, 'Foto tidak bisa dibaca.');
-  const mime = /^data:(image\/[a-zA-Z+]+);base64,/.exec(row.photo);
+  const mime = /^data:(image\/[a-zA-Z+]+);base64,/.exec(dataUri);
+  res.setHeader('Content-Type', (mime && mime[1]) || 'image/jpeg');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.send(buf);
+});
+
+// v32: satu foto tertentu dari galeri barang
+app.get('/api/items/:id/photos/:photoId', requireAuth, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const photoId = parseInt(req.params.photoId, 10);
+  const p = db.prepare('SELECT photo FROM item_photos WHERE id = ? AND item_id = ?').get(photoId, id);
+  if (!p) return fail(res, 404, 'Foto tidak ditemukan.');
+  const buf = signatureFromDataUri(p.photo);
+  if (!buf) return fail(res, 404, 'Foto tidak bisa dibaca.');
+  const mime = /^data:(image\/[a-zA-Z+]+);base64,/.exec(p.photo);
   res.setHeader('Content-Type', (mime && mime[1]) || 'image/jpeg');
   res.setHeader('Cache-Control', 'private, max-age=86400');
   res.send(buf);
@@ -1876,17 +2017,25 @@ app.post('/api/search/photo', requireAuth, async (req, res) => {
   if (!query) return fail(res, 400, 'Foto tidak bisa dibaca. Coba foto lain.');
   const pendingBackfill = await backfillPhotoHashes();
   const totalItems = db.prepare('SELECT COUNT(*) c FROM items').get().c;
-  const withPhoto = db.prepare("SELECT COUNT(*) c FROM items WHERE photo IS NOT NULL AND trim(photo) != ''").get().c;
-  const hashed = db.prepare("SELECT COUNT(*) c FROM items WHERE photo_hash IS NOT NULL AND photo_hash != '' AND photo_hash != 'ERR'").get().c;
-  const rows = db.prepare("SELECT id, name, fd_code, stock, unit, photo_hash, photo_hist FROM items WHERE photo_hash IS NOT NULL AND photo_hash != '' AND photo_hash != 'ERR'").all();
-  const scored = rows.map((r) => {
+  const withPhoto = db.prepare('SELECT COUNT(DISTINCT item_id) c FROM item_photos').get().c;
+  const hashed = db.prepare("SELECT COUNT(DISTINCT item_id) c FROM item_photos WHERE photo_hash IS NOT NULL AND photo_hash != '' AND photo_hash != 'ERR'").get().c;
+  // v32: bandingkan dengan SEMUA foto; per barang ambil skor foto terbaiknya
+  const rows = db.prepare(`SELECT p.item_id, p.photo_hash, p.photo_hist, i.name, i.fd_code, i.stock, i.unit
+    FROM item_photos p JOIN items i ON i.id = p.item_id
+    WHERE p.photo_hash IS NOT NULL AND p.photo_hash != '' AND p.photo_hash != 'ERR'`).all();
+  const bestByItem = new Map();
+  for (const r of rows) {
     const score = photoScore(query, { hash: r.photo_hash, hist: r.photo_hist });
-    return {
-      id: r.id, name: r.name, fd_code: r.fd_code || '', stock: r.stock, unit: r.unit || 'PCS',
-      score: Math.round(score * 1000) / 1000,
-      label: score >= 0.8 ? 'Sangat mirip' : score >= PHOTO_SIM_THRESHOLD ? 'Mirip' : 'Kurang mirip',
-    };
-  }).sort((a, b) => b.score - a.score).slice(0, 5);
+    const prev = bestByItem.get(r.item_id);
+    if (!prev || score > prev.score) {
+      bestByItem.set(r.item_id, {
+        id: r.item_id, name: r.name, fd_code: r.fd_code || '', stock: r.stock, unit: r.unit || 'PCS',
+        score: Math.round(score * 1000) / 1000,
+        label: score >= 0.8 ? 'Sangat mirip' : score >= PHOTO_SIM_THRESHOLD ? 'Mirip' : 'Kurang mirip',
+      });
+    }
+  }
+  const scored = [...bestByItem.values()].sort((a, b) => b.score - a.score).slice(0, 5);
   const best = scored.length ? scored[0].score : 0;
   ok(res, {
     results: scored,
@@ -1911,6 +2060,17 @@ app.get('/api/admin/backup', requireAuth, requireAdmin, (req, res) => {
   const wsItems = XLSX.utils.aoa_to_sheet(itemsAoa);
   wsItems['!cols'] = [{ wch: 6 }, { wch: 34 }, { wch: 14 }, { wch: 16 }, { wch: 8 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 24 }, { wch: 20 }, { wch: 20 }, { wch: 20 }];
   XLSX.utils.book_append_sheet(wb, wsItems, 'Barang');
+
+  // v32: semua foto barang (sheet Barang hanya memuat foto utama)
+  const allPhotos = db.prepare(`SELECT p.id, p.item_id, p.sort, p.photo, i.name AS item_name, i.fd_code
+    FROM item_photos p JOIN items i ON i.id = p.item_id ORDER BY p.item_id ASC, p.sort ASC, p.id ASC`).all();
+  const photosAoa = [['ID Foto', 'ID Barang', 'Kode FD', 'Nama Sparepart', 'Urutan', 'Foto (data URI)']];
+  for (const p of allPhotos) {
+    photosAoa.push([p.id, p.item_id, p.fd_code || '', p.item_name || '', p.sort + 1, p.photo || '']);
+  }
+  const wsPhotos = XLSX.utils.aoa_to_sheet(photosAoa);
+  wsPhotos['!cols'] = [{ wch: 9 }, { wch: 10 }, { wch: 14 }, { wch: 34 }, { wch: 8 }, { wch: 20 }];
+  XLSX.utils.book_append_sheet(wb, wsPhotos, 'Foto Barang');
 
   const moves = db.prepare(`SELECT m.*, i.name AS item_name, i.fd_code FROM moves m
     JOIN items i ON i.id = m.item_id ORDER BY m.id ASC`).all();
