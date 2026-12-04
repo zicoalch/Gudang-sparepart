@@ -791,8 +791,16 @@ async function openDetail(id, back) {
         + '<div id="adjust-box" class="hidden"><div class="grid2">'
         + '<label>Jumlah <input type="number" id="adj-qty" min="1" step="any" value="1"></label>'
         + '<label>Jenis <select id="adj-kind"><option value="in">Masuk</option><option value="out">Keluar</option></select></label>'
-        + '</div><label>Keterangan <input id="adj-note" placeholder="cth: Opname"></label>'
-        + '<button class="btn btn-primary" id="btn-adjust-save">Simpan penyesuaian</button></div>';
+        + '</div><label>Tanggal <input type="date" id="adj-date" value="' + localDate() + '" max="' + localDate() + '"></label>'
+        + '<label>Keterangan <input id="adj-note" placeholder="cth: Opname"></label>'
+        + '<button class="btn btn-primary" id="btn-adjust-save">Simpan penyesuaian</button></div>'
+        + '<div id="move-edit-box" class="hidden"><h4>✏️ Ubah catatan penyesuaian</h4><div class="grid2">'
+        + '<label>Jumlah <input type="number" id="move-edit-qty" min="1" step="any"></label>'
+        + '<label>Jenis <select id="move-edit-kind"><option value="in">Masuk</option><option value="out">Keluar</option></select></label>'
+        + '</div><label>Tanggal <input type="date" id="move-edit-date" max="' + localDate() + '"></label>'
+        + '<label>Keterangan <input id="move-edit-note"></label>'
+        + '<p><button class="btn btn-primary" id="btn-move-edit-save">💾 Simpan perubahan</button> '
+        + '<button class="btn" id="btn-move-edit-cancel">Batal</button></p></div>';
     }
     html += '</div>';
     // Kartu YOI / MOI — rata-rata pemakaian dari history pengambilan
@@ -816,7 +824,10 @@ async function openDetail(id, back) {
       for (const m of day.rows) {
         const ket = esc(m.note || (m.kind === 'in' ? 'Stok masuk' : 'Pengambilan'))
           + (m.machine ? ' • ' + esc(m.machine) : '') + (m.taken_by ? ' • ' + esc(m.taken_by) : '');
-        html += '<tr><td>' + ket + '</td><td class="num">' + (m.kind === 'in' ? fmtQty(m.qty) : '') + '</td>'
+        const moveBtns = (IS_ADMIN && m.editable)
+          ? '<br><button class="btn btn-small" data-move-edit="' + m.id + '" data-date="' + day.date + '" data-kind="' + m.kind + '" data-qty="' + m.qty + '" data-note="' + esc(m.note || '') + '">✏️ Ubah</button> '
+            + '<button class="btn btn-small btn-danger" data-move-del="' + m.id + '">🗑 Hapus</button>' : '';
+        html += '<tr><td>' + ket + moveBtns + '</td><td class="num">' + (m.kind === 'in' ? fmtQty(m.qty) : '') + '</td>'
           + '<td class="num">' + (m.kind === 'out' ? fmtQty(m.qty) : '') + '</td><td class="num">' + fmtQty(m.balance) + '</td></tr>';
       }
       html += '</tbody></table></div>';
@@ -847,11 +858,42 @@ async function openDetail(id, back) {
       $('#btn-adjust-item').addEventListener('click', () => $('#adjust-box').classList.toggle('hidden'));
       $('#btn-adjust-save').addEventListener('click', async () => {
         try {
-          const res = await apiJSON('/api/items/' + it.id + '/adjust', { qty: $('#adj-qty').value, kind: $('#adj-kind').value, note: $('#adj-note').value });
+          const res = await apiJSON('/api/items/' + it.id + '/adjust', { qty: $('#adj-qty').value, kind: $('#adj-kind').value, note: $('#adj-note').value, date: $('#adj-date').value });
           toast('Stok sekarang: ' + fmtQty(res.balance));
           openDetail(it.id, detailBack);
         } catch (err) { toast(err.message); }
       });
+      // ubah/hapus catatan penyesuaian dari kartu stok
+      let editingMoveId = null;
+      box.querySelectorAll('[data-move-edit]').forEach((b) => b.addEventListener('click', () => {
+        editingMoveId = b.dataset.moveEdit;
+        $('#move-edit-qty').value = b.dataset.qty;
+        $('#move-edit-kind').value = b.dataset.kind;
+        $('#move-edit-date').value = b.dataset.date;
+        $('#move-edit-note').value = b.dataset.note || '';
+        $('#move-edit-box').classList.remove('hidden');
+        $('#move-edit-box').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }));
+      $('#btn-move-edit-cancel').addEventListener('click', () => { editingMoveId = null; $('#move-edit-box').classList.add('hidden'); });
+      $('#btn-move-edit-save').addEventListener('click', async () => {
+        if (!editingMoveId) return;
+        try {
+          const res = await apiJSON('/api/moves/' + editingMoveId, {
+            qty: $('#move-edit-qty').value, kind: $('#move-edit-kind').value,
+            note: $('#move-edit-note').value, date: $('#move-edit-date').value,
+          }, 'PUT');
+          toast('Catatan diubah. Stok sekarang: ' + fmtQty(res.balance));
+          openDetail(it.id, detailBack);
+        } catch (err) { toast(err.message); }
+      });
+      box.querySelectorAll('[data-move-del]').forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm('Hapus catatan penyesuaian ini? Stok akan disesuaikan kembali.')) return;
+        try {
+          const res = await apiJSON('/api/moves/' + b.dataset.moveDel, undefined, 'DELETE');
+          toast(res.message || ('Stok sekarang: ' + fmtQty(res.balance)));
+          openDetail(it.id, detailBack);
+        } catch (err) { toast(err.message); }
+      }));
     }
   } catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; }
 }
@@ -1243,7 +1285,7 @@ async function openTakeDetail(id, back) {
         + '<p><button class="btn btn-primary" id="btn-save-take-edit">💾 Simpan perubahan</button> '
         + '<button class="btn" id="btn-cancel-take-edit">Batal</button></p></div>';
     } else if (!t.editable) {
-      html += '<p class="muted small">Catatan ini (' + esc(t.note || 'penyesuaian') + ') bukan catatan pengambilan — hanya bisa dilihat di sini. Ubah/hapus lewat menu yang bersangkutan.</p>';
+      html += '<p class="muted small">Catatan ini (' + esc(t.note || 'penyesuaian') + ') bukan catatan pengambilan — hanya bisa dilihat di sini. Penyesuaian stok manual bisa diubah/dihapus Admin lewat tombol Ubah/Hapus di Kartu Stok pada detail barang.</p>';
     }
     html += '<p><button class="btn" id="btn-close-take-detail">‹ Kembali</button></p></div>';
     box.innerHTML = html;

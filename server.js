@@ -814,6 +814,8 @@ app.get('/api/items/:id', requireAuth, (req, res) => {
     byDate[m.date].rows.push({
       id: m.id, kind: m.kind, qty: m.qty, balance: m.balance,
       machine: m.machine || '', taken_by: m.taken_by || '', note: m.note || '', created_at: m.created_at,
+      // catatan penyesuaian manual bisa diubah/dihapus Admin dari kartu stok
+      editable: isAdjustMove(m),
     });
   }
   // saldo akhir hari = balance dari pergerakan pertama hari itu (id terbesar = terakhir terjadi)
@@ -917,25 +919,102 @@ app.delete('/api/items/:id', requireAuth, requireAdmin, (req, res) => {
   ok(res, { message: 'Barang "' + row.name + '" dihapus.' });
 });
 
-// atur stok manual (masuk/keluar) — Admin saja
+// Catatan penyesuaian manual dari menu "Atur stok" (masuk/keluar dengan
+// keterangan bebas). Catatan sistem lain (Pengambilan, Pinjam, Opname (SO),
+// Stok awal, impor Excel, supplier) TIDAK termasuk — masing-masing diurus
+// lewat menunya sendiri, mengubahnya dari sini bisa membuat data tidak sinkron.
+const SYSTEM_MOVE_NOTES = ['Pengambilan', 'Pinjam', 'Kembali (Pinjam)', 'Opname (SO)',
+  'Stok awal', 'Stok awal (impor Excel)', 'Opname impor Excel', 'Kembali dari supplier'];
+function isAdjustMove(m) {
+  if (!m || (m.kind !== 'in' && m.kind !== 'out')) return false;
+  if (m.machine || m.taken_by) return false;
+  const note = m.note || '';
+  if (SYSTEM_MOVE_NOTES.includes(note)) return false;
+  if (note.startsWith('Dibawa supplier')) return false;
+  return true;
+}
+function moveEffect(kind, qty) { return kind === 'in' ? qty : -qty; }
+
+// atur stok manual (masuk/keluar) — Admin saja. Tanggal BOLEH back-date
+// (mis. stok masuk kemarin baru dicatat hari ini); tanggal masa depan ditolak.
 app.post('/api/items/:id/adjust', requireAuth, requireAdmin, (req, res) => {
   const id = parseInt(req.params.id, 10);
   const qty = parseQty(req.body.qty);
   const kind = req.body.kind === 'out' ? 'out' : 'in';
   const note = upperName(req.body.note) || (kind === 'in' ? 'Stok masuk' : 'Stok keluar');
   if (isNaN(qty) || qty <= 0) return fail(res, 400, 'Jumlah harus angka lebih dari 0.');
+  const parsed = parseMoveDate(req.body.date);
+  if (parsed.error) return fail(res, 400, parsed.error);
   const r = withTx(() => {
     const row = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
     if (!row) return { error: 'Barang tidak ditemukan.' };
     const next = kind === 'in' ? round3(row.stock + qty) : round3(row.stock - qty);
     if (next < 0) return { error: 'Stok tidak cukup. Sisa ' + row.stock + ', diminta ' + qty + '.' };
     db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(next, nowIso(), id);
-    db.prepare(`INSERT INTO moves (item_id, date, kind, qty, balance, machine, taken_by, note, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(id, todayLocal(), kind, qty, next, '', '', note, nowIso());
+    db.prepare(`INSERT INTO moves (item_id, date, kind, qty, balance, machine, taken_by, note, created_at, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, parsed.date, kind, qty, next, '', '', note, nowIso(), req.account.username);
     return { balance: next };
   });
   if (r.error) return fail(res, 400, r.error);
   ok(res, { balance: r.balance });
+});
+
+// Ubah SATU catatan penyesuaian stok — Admin saja. Boleh ubah jumlah, jenis
+// (Masuk/Keluar), keterangan, dan tanggal (termasuk back-date). Stok
+// disesuaikan sebesar selisih efek lama vs baru; ditolak bila stok akhir < 0.
+app.put('/api/moves/:id', requireAuth, requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const qty = parseQty(req.body.qty);
+  const kind = req.body.kind === 'out' ? 'out' : 'in';
+  const note = upperName(req.body.note) || (kind === 'in' ? 'Stok masuk' : 'Stok keluar');
+  if (isNaN(qty) || qty <= 0) return fail(res, 400, 'Jumlah harus angka lebih dari 0.');
+  let newDate = null;
+  if (req.body.date !== undefined && req.body.date !== null && String(req.body.date).trim() !== '') {
+    const parsed = parseMoveDate(req.body.date);
+    if (parsed.error) return fail(res, 400, parsed.error);
+    newDate = parsed.date;
+  }
+  const r = withTx(() => {
+    const row = db.prepare('SELECT * FROM moves WHERE id = ?').get(id);
+    if (!row) return { error: 'Catatan penyesuaian tidak ditemukan.', status: 404 };
+    if (!isAdjustMove(row)) return { error: 'Catatan ini bukan penyesuaian stok manual, tidak bisa diubah dari sini.', status: 400 };
+    const item = db.prepare('SELECT * FROM items WHERE id = ?').get(row.item_id);
+    if (!item) return { error: 'Barang tidak ditemukan.', status: 404 };
+    const delta = round3(moveEffect(kind, qty) - moveEffect(row.kind, row.qty));
+    const next = round3(item.stock + delta);
+    if (next < 0) return { error: 'Perubahan ini membuat stok minus. Sisa stok ' + item.stock + ', selisih perubahan ' + delta + '.', status: 400 };
+    if (delta !== 0) {
+      db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(next, nowIso(), row.item_id);
+      db.prepare('UPDATE moves SET balance = balance + ? WHERE item_id = ? AND id > ?').run(delta, row.item_id, id);
+    }
+    db.prepare('UPDATE moves SET qty = ?, kind = ?, note = ?, balance = balance + ?, date = ? WHERE id = ?')
+      .run(qty, kind, note, delta, newDate || row.date, id);
+    return { balance: next };
+  });
+  if (r.error) return fail(res, r.status || 400, r.error);
+  ok(res, { balance: r.balance });
+});
+
+// Hapus SATU catatan penyesuaian stok — Admin saja. Efeknya dibalik (catatan
+// Masuk yang dihapus mengurangi stok); ditolak bila stok akhir < 0.
+app.delete('/api/moves/:id', requireAuth, requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const r = withTx(() => {
+    const row = db.prepare('SELECT * FROM moves WHERE id = ?').get(id);
+    if (!row) return { error: 'Catatan penyesuaian tidak ditemukan.', status: 404 };
+    if (!isAdjustMove(row)) return { error: 'Catatan ini bukan penyesuaian stok manual, tidak bisa dihapus dari sini.', status: 400 };
+    const item = db.prepare('SELECT * FROM items WHERE id = ?').get(row.item_id);
+    if (!item) return { error: 'Barang tidak ditemukan.', status: 404 };
+    const delta = round3(-moveEffect(row.kind, row.qty));
+    const next = round3(item.stock + delta);
+    if (next < 0) return { error: 'Catatan ini tidak bisa dihapus: stok akan minus (sisa ' + item.stock + ', catatan ini menyumbang ' + moveEffect(row.kind, row.qty) + '). Ubah jumlahnya dulu bila perlu.', status: 400 };
+    db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(next, nowIso(), row.item_id);
+    db.prepare('UPDATE moves SET balance = balance + ? WHERE item_id = ? AND id > ?').run(delta, row.item_id, id);
+    db.prepare('DELETE FROM moves WHERE id = ?').run(id);
+    return { balance: next, item_name: item.name };
+  });
+  if (r.error) return fail(res, r.status || 400, r.error);
+  ok(res, { balance: r.balance, message: 'Catatan penyesuaian "' + r.item_name + '" dihapus, stok sekarang ' + r.balance + '.' });
 });
 
 // ---------- pengambilan (Ambil) — semua peran yang login boleh ----------
