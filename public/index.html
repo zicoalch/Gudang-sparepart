@@ -242,6 +242,14 @@
 
       <div id="qr-pick-box" class="card hidden">
         <h3>Cetak QR</h3>
+        <p><label>Ukuran QR saat dicetak:
+          <select id="qr-size">
+            <option value="10" selected>1 × 1 cm</option>
+            <option value="15">1,5 × 1,5 cm</option>
+            <option value="20">2 × 2 cm</option>
+            <option value="30">3 × 3 cm</option>
+          </select></label>
+          <span class="muted small">Pastikan skala di dialog printer 100% (Actual size) supaya ukurannya pas.</span></p>
         <p><button class="btn btn-primary" id="btn-qr-print-all">🖨 Cetak semua</button>
         <span class="muted small" id="qr-all-label">Semua barang pada filter ini.</span></p>
         <hr>

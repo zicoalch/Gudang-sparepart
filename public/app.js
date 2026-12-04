@@ -425,8 +425,15 @@ const invInfinite = createInfiniteList({
 });
 function loadInventory() { invInfinite.reset(); }
 // ---------- cetak QR ----------
+// Ukuran QR cetak (mm) dipilih user di menu Cetak QR; tersimpan di localStorage. Default 10mm = 1x1 cm.
+function qrPrintMm() {
+  const sel = $('#qr-size');
+  const v = parseInt((sel && sel.value) || localStorage.getItem('qrPrintMm') || '10', 10);
+  return [10, 15, 20, 30].includes(v) ? v : 10;
+}
 function printQrCodes(items, title) {
   const area = $('#print-area');
+  area.style.setProperty('--qr-mm', String(qrPrintMm()));
   const cards = items.map((it) => {
     const code = it.fd_code || it.barcode || '';
     return '<div class="qr-print-card">'
@@ -469,9 +476,12 @@ $('#btn-print-qr').addEventListener('click', () => {
   box.classList.toggle('hidden');
   if (!box.classList.contains('hidden')) {
     $('#qr-all-label').textContent = 'Semua barang pada filter ini' + ($('#inv-count').textContent ? ' (' + $('#inv-count').textContent + ')' : '') + (invSearch ? ' — cari: ' + invSearch : '') + '.';
+    const savedMm = localStorage.getItem('qrPrintMm');
+    if (savedMm) $('#qr-size').value = savedMm;
     updateQrPickedUI();
   }
 });
+$('#qr-size').addEventListener('change', () => localStorage.setItem('qrPrintMm', $('#qr-size').value));
 $('#btn-qr-pick-close').addEventListener('click', () => $('#qr-pick-box').classList.add('hidden'));
 // ---------- cetak QR: pilih sebagian ----------
 const qrPicked = new Map(); // id -> item (pilihan tersimpan walau ganti kata kunci)

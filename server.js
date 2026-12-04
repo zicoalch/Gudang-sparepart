@@ -2067,7 +2067,7 @@ app.get('/api/items/:id/qr', requireAuth, async (req, res) => {
   const code = cleanStr(row.fd_code) || cleanStr(row.barcode);
   if (!code) return fail(res, 400, 'Barang ini belum punya Kode FD / barcode untuk dibuatkan QR.');
   try {
-    const buf = await QRCode.toBuffer(code, { type: 'png', width: 512, margin: 1, errorCorrectionLevel: 'M' });
+    const buf = await QRCode.toBuffer(code, { type: 'png', width: 512, margin: 2, errorCorrectionLevel: 'M' });
     res.setHeader('Content-Type', 'image/png');
     res.setHeader('Content-Disposition', 'inline; filename="qr-' + code.replace(/[^\w\-]+/g, '_') + '.png"');
     res.setHeader('Cache-Control', 'private, max-age=86400');

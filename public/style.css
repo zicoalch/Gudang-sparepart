@@ -218,17 +218,19 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; }
 /* QR code */
 .qr-box { text-align: center; }
 .qr-img { width: 200px; height: 200px; image-rendering: pixelated; display: block; margin: 8px auto; }
-.qr-print-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.qr-print-card { border: 1px solid #999; border-radius: 10px; padding: 10px; text-align: center; page-break-inside: avoid; background: #fff; color: #000; }
-.qr-print-card img { width: 150px; height: 150px; image-rendering: pixelated; display: block; margin: 0 auto 6px; }
-.qr-print-card b { display: block; font-size: 13px; }
-.qr-print-card span { display: block; font-size: 13px; color: #333; }
-.qr-print-title { font-size: 18px; margin: 0 0 12px; }
+/* Ukuran QR cetak diatur lewat --qr-mm (mm) dari pilihan di menu Cetak QR; default 10mm = 1x1 cm */
+#print-area { --qr-mm: 10; }
+.qr-print-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--qr-mm) * 1mm + 20mm), 1fr)); gap: 3mm; }
+.qr-print-card { border: 0.3mm solid #999; border-radius: 2mm; padding: 2mm 1.5mm; text-align: center; page-break-inside: avoid; background: #fff; color: #000; }
+.qr-print-card img { width: calc(var(--qr-mm) * 1mm); height: calc(var(--qr-mm) * 1mm); image-rendering: pixelated; display: block; margin: 0 auto 1.5mm; }
+.qr-print-card b { display: block; font-size: 7.5pt; line-height: 1.15; overflow-wrap: anywhere; }
+.qr-print-card span { display: block; font-size: 7pt; line-height: 1.15; color: #333; overflow-wrap: anywhere; }
+.qr-print-title { font-size: 13pt; margin: 0 0 4mm; }
 #print-area { background: #fff; color: #000; }
+@page { margin: 8mm; }
 @media print {
   body > *:not(#print-area) { display: none !important; }
-  #print-area { display: block !important; padding: 10px; }
-  .qr-print-grid { grid-template-columns: repeat(3, 1fr); }
+  #print-area { display: block !important; padding: 0; }
 }
 
 /* cari pakai foto */
