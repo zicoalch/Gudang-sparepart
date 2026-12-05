@@ -2,12 +2,16 @@
 # Build: docker build -t gudang-sparepart .
 # Run:   docker run -p 3000:3000 -v gudang-data:/app/data gudang-sparepart
 #        (PORT dan DB_PATH bisa di-override lewat environment)
-FROM node:24-alpine
+# Base Debian (glibc), BUKAN Alpine: onnxruntime-node (model embedding
+# Cari pakai Foto v38) hanya menyediakan binary glibc — di Alpine/musl
+# libonnxruntime gagal dimuat (ld-linux-x86-64.so.2 tidak ada) dan fitur
+# diam-diam jatuh ke jalur lama.
+FROM node:24-bookworm-slim
 
 WORKDIR /app
 
 # Install dependencies dulu (layer cache) — butuh package-lock.json
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev
 
 # Kode aplikasi (data/ TIDAK ikut — database dibuat saat runtime)

@@ -76,7 +76,7 @@ async function cropRotate(dataUri) {
   for (const f of [DB_PATH, DB_PATH + '-wal', DB_PATH + '-shm']) { try { fs.unlinkSync(f); } catch (_) {} }
   const server = spawn('node', ['server.js'], {
     cwd: __dirname,
-    env: Object.assign({}, process.env, { PORT: '3107', DB_PATH }),
+    env: Object.assign({}, process.env, { PORT: '3107', DB_PATH, GUDANG_NO_EMB: '1' }),
     stdio: 'ignore',
   });
   try {

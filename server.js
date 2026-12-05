@@ -3,6 +3,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const https = require('https');
 const os = require('os');
 const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS item_photos (
   photo_hash TEXT DEFAULT '',
   photo_hist TEXT DEFAULT '',
   photo_sig2 TEXT DEFAULT '',
+  photo_sig3 TEXT DEFAULT '',
   sort INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
@@ -176,6 +178,14 @@ for (const col of ['photo_hash TEXT DEFAULT \'\'', 'photo_hist TEXT DEFAULT \'\'
 {
   const has = db.prepare("SELECT COUNT(*) c FROM pragma_table_info('item_photos') WHERE name = 'photo_sig2'").get().c;
   if (!has) db.exec("ALTER TABLE item_photos ADD COLUMN photo_sig2 TEXT DEFAULT ''");
+}
+
+// migrasi v38: sidik foto generasi 3 (embedding DINOv2 + peta tepi bentuk +
+// deskriptor fitur zoom) untuk "Cari pakai Foto". Kolom aditif; di-backfill
+// bertahap setelah model embedding siap diunduh saat boot.
+{
+  const has = db.prepare("SELECT COUNT(*) c FROM pragma_table_info('item_photos') WHERE name = 'photo_sig3'").get().c;
+  if (!has) db.exec("ALTER TABLE item_photos ADD COLUMN photo_sig3 TEXT DEFAULT ''");
 }
 
 // migrasi v32 multi-foto: foto lama di items.photo dipindah menjadi foto
@@ -459,7 +469,7 @@ app.use('/api/import/upload', express.raw({ type: '*/*', limit: '25mb' }));
 // ---------- status / setup / auth ----------
 app.get('/api/status', (req, res) => {
   const n = db.prepare('SELECT COUNT(*) c FROM accounts').get().c;
-  ok(res, { setupNeeded: n === 0, loggedIn: !!getSessionAccount(req) });
+  ok(res, { setupNeeded: n === 0, loggedIn: !!getSessionAccount(req), embReady: embState === 'ready', embState });
 });
 
 app.post('/api/setup', (req, res) => {
@@ -977,6 +987,442 @@ async function queryPhotoV2(buf) {
   const feat = extractFeatures(img, [640, 480, 360]);
   return { vars, feat };
 }
+// ---------- cari pakai foto v3 (v38): embedding + bentuk + fitur ----------
+// Uji foto asli 5 Des 2026 membuktikan v2 masih kalah oleh latar: semua foto
+// gudang memakai permukaan beton yang sama, jadi sidik global dan fitur
+// lokal ikut mencocokkan betonnya (barang benar bahkan tidak masuk 3 besar
+// saat difoto kecil). v3 memakai tiga sinyal:
+//  1) Embedding DINOv2-small (model ONNX 24 MB diunduh sekali saat boot ke
+//     folder data): vektor makna bentuk barang; kosinus antar-foto barang
+//     yang sama jauh lebih tinggi daripada barang lain meski latar sama.
+//     Dihitung untuk foto penuh + potongan tengah 55% + 38% (query juga
+//     rotasi 90/180/270 pada potongan 55%).
+//  2) Chamfer bentuk: peta tepi kuat 256x256 (foto penuh + tengah 55%),
+//     dicocokkan dua arah atas skala/rotasi/geser — membedakan siluet
+//     (cincin skun vs ulir recoil vs kotak MCB).
+//  3) Fitur lokal zoom (FAST tepi-kuat + BRIEF) dengan pencocokan ketat
+//     (rasio + mutual) dan inlier berbobot terklaster — pembeda detail
+//     (emboss, pola ulir) untuk barang yang bentuknya mirip.
+// Skor akhir = 0.62 * embTerm + 0.38 * (0.55*chamfer + 0.45*fitur),
+// embTerm = clamp((kosinus - 0.35) / 0.5). Ambang 0.55 (kalibrasi: adegan
+// sintetis berlatar beton bersama 30/30 peringkat 1; kasus nyata skun
+// 0.79 vs barang salah <= 0.32; barang tak dikenal 0.50).
+// Bila model/runtime tidak tersedia (unduhan gagal), pencarian otomatis
+// memakai jalur v2 lama — fitur tidak pernah mati total.
+const PHOTO3_THRESHOLD = 0.55;
+const EMB_MODEL_URL = 'https://huggingface.co/Xenova/dinov2-small/resolve/main/onnx/model_quantized.onnx';
+const EMB_MEAN = [0.485, 0.456, 0.406], EMB_STD = [0.229, 0.224, 0.225];
+let embSession = null;
+let embState = process.env.GUDANG_NO_EMB === '1' ? 'off' : 'idle'; // idle|loading|ready|failed|off
+let embReadyWaiters = [];
+function embModelPath() { return path.join(path.dirname(DB_PATH), 'models', 'dinov2-small-q.onnx'); }
+function embSetState(s) {
+  embState = s;
+  if (s === 'ready' || s === 'failed' || s === 'off') { const w = embReadyWaiters; embReadyWaiters = []; for (const r of w) r(s); }
+}
+function embWaitReady(timeoutMs) {
+  if (embState === 'ready' || embState === 'failed' || embState === 'off') return Promise.resolve(embState);
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(embState), timeoutMs);
+    embReadyWaiters.push((s) => { clearTimeout(t); resolve(s); });
+  });
+}
+async function downloadFile(url, dest) {
+  // fetch global (Node 24): mengikuti redirect dan menghormati proxy
+  // lingkungan (NODE_USE_ENV_PROXY) serta CA bundle — jalur manual
+  // CONNECT+https.request lama gagal handshake TLS di belakang proxy
+  // (TLS terbungkus dua kali). Di Railway tanpa proxy, fetch langsung.
+  process.env.NODE_USE_ENV_PROXY = '1'; // wajib agar fetch menghormati proxy lingkungan
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'gudang-sparepart/1.0' },
+    signal: AbortSignal.timeout(180000),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const { Readable } = require('stream');
+  const { pipeline } = require('stream/promises');
+  await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest));
+}
+async function initEmbedding() {
+  if (embState === 'off' || embState === 'ready' || embState === 'loading') return;
+  embSetState('loading');
+  let ort;
+  try { ort = require('onnxruntime-node'); } catch (e) {
+    console.log('[emb] onnxruntime-node tidak tersedia, pakai jalur v2:', e.message);
+    embSetState('failed'); return;
+  }
+  const modelPath = embModelPath();
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    try {
+      fs.mkdirSync(path.dirname(modelPath), { recursive: true });
+      let okSize = false;
+      try { okSize = fs.statSync(modelPath).size >= 20000000; } catch (_) {}
+      if (!okSize) {
+        const tmp = modelPath + '.tmp';
+        await downloadFile(EMB_MODEL_URL, tmp);
+        if (fs.statSync(tmp).size < 20000000) throw new Error('model terunduh tidak utuh');
+        fs.renameSync(tmp, modelPath);
+      }
+      embSession = await ort.InferenceSession.create(modelPath, { intraOpNumThreads: 2 });
+      console.log('[emb] model DINOv2 siap');
+      embSetState('ready');
+      photoV3BackfillLoop();
+      return;
+    } catch (e) {
+      console.log('[emb] percobaan ' + attempt + ' gagal:', e.message);
+      if (attempt < 5) await new Promise((r) => setTimeout(r, 20000));
+    }
+  }
+  embSetState('failed');
+}
+async function embedImg(img) {
+  const w = img.bitmap.width, h = img.bitmap.height;
+  const s = 256 / Math.min(w, h);
+  const im = img.clone().resize(Math.round(w * s), Math.round(h * s));
+  im.crop(Math.round((im.bitmap.width - 224) / 2), Math.round((im.bitmap.height - 224) / 2), 224, 224);
+  const d = im.bitmap.data;
+  const t = new Float32Array(3 * 224 * 224);
+  for (let i = 0; i < 224 * 224; i++) for (let c = 0; c < 3; c++) t[c * 224 * 224 + i] = (d[i * 4 + c] / 255 - EMB_MEAN[c]) / EMB_STD[c];
+  const ort = require('onnxruntime-node');
+  const out = await embSession.run({ pixel_values: new ort.Tensor('float32', t, [1, 3, 224, 224]) });
+  const v = Array.from(out.last_hidden_state.data.slice(0, 384));
+  const n = Math.hypot(...v) || 1;
+  return v.map((x) => Math.round((x / n) * 10000) / 10000);
+}
+function embCenterCrop(img, frac) {
+  const m = Math.min(img.bitmap.width, img.bitmap.height);
+  const cs = Math.round(m * frac);
+  return img.clone().crop(Math.round((img.bitmap.width - cs) / 2), Math.round((img.bitmap.height - cs) / 2), cs, cs);
+}
+function embCos(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
+function embScore(qEmbs, sEmbs) {
+  let best = -1;
+  for (const a of qEmbs) for (const b of sEmbs) { const c = embCos(a, b); if (c > best) best = c; }
+  return best;
+}
+// --- peta tepi + chamfer bentuk ---
+const EDGE_N = 256;
+function edgeMapSq(sqImg) {
+  const sq = sqImg.clone().resize(EDGE_N, EDGE_N);
+  const { g, w, h } = blur3Arr(grayArray(sq));
+  const mag = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    const gx = (g[i - w + 1] + 2 * g[i + 1] + g[i + w + 1]) - (g[i - w - 1] + 2 * g[i - 1] + g[i + w - 1]);
+    const gy = (g[i + w - 1] + 2 * g[i + w] + g[i + w + 1]) - (g[i - w - 1] + 2 * g[i - w] + g[i - w + 1]);
+    mag[i] = Math.abs(gx) + Math.abs(gy);
+  }
+  const vals = [];
+  for (let i = 0; i < w * h; i++) if (mag[i] > 20) vals.push(mag[i]);
+  vals.sort((a, b) => a - b);
+  const p94 = vals.length ? vals[Math.floor(vals.length * 0.94)] : 9999;
+  const thr = Math.max(80, Math.min(p94, 320));
+  const edge = new Uint8Array(w * h); const pts = [];
+  for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+    const m = mag[y * w + x];
+    if (m >= thr && m >= mag[y * w + x - 1] && m >= mag[y * w + x + 1] && m >= mag[(y - 1) * w + x] && m >= mag[(y + 1) * w + x]) {
+      edge[y * w + x] = 1; pts.push([x, y, Math.min(1, m / 320)]);
+    }
+  }
+  return { edge, pts };
+}
+function packEdge(em) {
+  const bytes = Buffer.alloc(Math.ceil(em.edge.length / 8));
+  for (let i = 0; i < em.edge.length; i++) if (em.edge[i]) bytes[i >> 3] |= (1 << (i & 7));
+  return { bits: bytes.toString('base64'), pts: em.pts.map(([x, y, w]) => [x, y, Math.round(w * 100)]) };
+}
+function unpackEdge(packed) {
+  const bytes = Buffer.from(packed.bits, 'base64');
+  const edge = new Uint8Array(EDGE_N * EDGE_N);
+  for (let i = 0; i < edge.length; i++) edge[i] = (bytes[i >> 3] >> (i & 7)) & 1;
+  return { edge, pts: packed.pts.map(([x, y, w]) => [x, y, w / 100]) };
+}
+function distanceTransform(edge) {
+  const w = EDGE_N, h = EDGE_N, INF = 1e6;
+  const dt = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) dt[i] = edge[i] ? 0 : INF;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; let v = dt[i];
+    if (x > 0) v = Math.min(v, dt[i - 1] + 3);
+    if (y > 0) v = Math.min(v, dt[i - w] + 3);
+    if (x > 0 && y > 0) v = Math.min(v, dt[i - w - 1] + 4);
+    if (x < w - 1 && y > 0) v = Math.min(v, dt[i - w + 1] + 4);
+    dt[i] = v;
+  }
+  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+    const i = y * w + x; let v = dt[i];
+    if (x < w - 1) v = Math.min(v, dt[i + 1] + 3);
+    if (y < h - 1) v = Math.min(v, dt[i + w] + 3);
+    if (x < w - 1 && y < h - 1) v = Math.min(v, dt[i + w + 1] + 4);
+    if (x > 0 && y < h - 1) v = Math.min(v, dt[i + w - 1] + 4);
+    dt[i] = Math.min(v, 60);
+  }
+  for (let i = 0; i < w * h; i++) dt[i] /= 3;
+  return dt;
+}
+function centroidW(pts) { let sx = 0, sy = 0, sw = 0; for (const [x, y, wgt] of pts) { sx += x * wgt; sy += y * wgt; sw += wgt; } return [sx / sw, sy / sw]; }
+function chamferEvalW(qPts, sDt, qcx, qcy, scx, scy, s, deg, shx, shy) {
+  const th = deg * Math.PI / 180, cos = Math.cos(th), sin = Math.sin(th);
+  let sum = 0, cov = 0, sw = 0;
+  for (const [x, y, wgt] of qPts) {
+    const dx = x - qcx, dy = y - qcy;
+    const px = Math.round(scx + shx + s * (cos * dx - sin * dy));
+    const py = Math.round(scy + shy + s * (sin * dx + cos * dy));
+    sw += wgt;
+    if (px < 0 || py < 0 || px >= EDGE_N || py >= EDGE_N) { sum += 14 * wgt; continue; }
+    const dv = Math.min(sDt[py * EDGE_N + px], 14);
+    sum += dv * wgt; if (dv <= 3) cov += wgt;
+  }
+  return { mean: sum / sw, cov: cov / sw };
+}
+function chamferScore(qPtsAll, sDt, sPtsAll, qDt) {
+  const lo = EDGE_N * 0.16, hi = EDGE_N * 0.84;
+  const inC = ([x, y]) => x >= lo && x <= hi && y >= lo && y <= hi;
+  let qPts = qPtsAll.filter(inC);
+  let sPts = sPtsAll.filter(inC);
+  if (qPts.length < 10) qPts = qPtsAll;
+  if (sPts.length < 10) sPts = sPtsAll;
+  const subsample = (pts, cap) => { if (pts.length <= cap) return pts; const step = pts.length / cap; const out = []; for (let i = 0; i < pts.length; i += step) out.push(pts[Math.floor(i)]); return out; };
+  qPts = subsample(qPts, 700);
+  const sSub = subsample(sPts, 700);
+  if (qPts.length < 10 || sPts.length < 10) return 0;
+  const [qcx, qcy] = centroidW(qPts);
+  const [scx, scy] = centroidW(sPts);
+  const evalBoth = (s, deg, shx, shy) => {
+    const fwd = chamferEvalW(qPts, sDt, qcx, qcy, scx, scy, s, deg, shx, shy);
+    const th = deg * Math.PI / 180, cos = Math.cos(th), sin = Math.sin(th);
+    let sum = 0, cov = 0, sw = 0;
+    for (const [x, y, wgt] of sSub) {
+      const dx = x - scx - shx, dy = y - scy - shy;
+      const px = Math.round(qcx + (cos * dx + sin * dy) / s);
+      const py = Math.round(qcy + (-sin * dx + cos * dy) / s);
+      sw += wgt;
+      if (px < 0 || py < 0 || px >= EDGE_N || py >= EDGE_N) { sum += 14 * wgt; continue; }
+      const dv = Math.min(qDt[py * EDGE_N + px], 14);
+      sum += dv * wgt; if (dv <= 3) cov += wgt;
+    }
+    const invMean = sum / sw, invCov = cov / sw;
+    return { mean: fwd.mean * 0.65 + invMean * 0.35, cov: fwd.cov * 0.65 + invCov * 0.35 };
+  };
+  let best = null;
+  for (const s of [0.5, 0.65, 0.8, 0.95, 1.1, 1.3, 1.55, 1.85, 2.15])
+    for (let deg = 0; deg < 360; deg += 30)
+      for (const [shx, shy] of [[0,0],[-10,0],[10,0],[0,-10],[0,10]]) {
+        const r = evalBoth(s, deg, shx, shy);
+        if (!best || r.mean < best.mean) best = { ...r, s, deg, shx, shy };
+      }
+  const b0 = best;
+  for (const fs of [0.9, 0.95, 1, 1.05, 1.1]) for (const dd of [-12, -6, 0, 6, 12]) for (const [shx, shy] of [[0,0],[-5,0],[5,0],[0,-5],[0,5]]) {
+    const s = b0.s * fs; if (s < 0.45 || s > 2.3) continue;
+    const r = evalBoth(s, b0.deg + dd, b0.shx + shx, b0.shy + shy);
+    if (r.mean < best.mean) best = { ...r, s, deg: b0.deg + dd, shx: b0.shx + shx, shy: b0.shy + shy };
+  }
+  return (1 / (1 + best.mean / 2.2)) * 0.6 + best.cov * 0.4;
+}
+function centerCropSq(img, frac) {
+  const sq = centerSquareImg(img);
+  if (frac >= 1) return sq;
+  const m = sq.bitmap.width, cs = Math.round(m * frac), off = Math.round((m - cs) / 2);
+  return sq.clone().crop(off, off, cs, cs);
+}
+// --- fitur zoom: sudut tepi-kuat dari 3 potongan tengah (skala terjembatani) ---
+function briefWithOffset(grayBlur, corners, coordScale, offX, offY) {
+  const { g, w } = grayBlur; const out = [];
+  for (const c of corners) {
+    let m10 = 0, m01 = 0;
+    for (let dy = -15; dy <= 15; dy++) for (let dx = -15; dx <= 15; dx++) { if (dx * dx + dy * dy > 225) continue; const v = g[(c.y + dy) * w + c.x + dx]; m10 += dx * v; m01 += dy * v; }
+    const a = Math.atan2(m01, m10); const cos = Math.cos(a), sin = Math.sin(a);
+    const bits = new Uint8Array(32);
+    for (let i = 0; i < 256; i++) {
+      const [x1, y1, x2, y2] = BRIEF_PATTERN[i];
+      const rx1 = Math.round(x1 * cos - y1 * sin), ry1 = Math.round(x1 * sin + y1 * cos);
+      const rx2 = Math.round(x2 * cos - y2 * sin), ry2 = Math.round(x2 * sin + y2 * cos);
+      if (g[(c.y + ry1) * w + c.x + rx1] < g[(c.y + ry2) * w + c.x + rx2]) bits[i >> 3] |= (1 << (i & 7));
+    }
+    out.push({ x: c.x * coordScale + offX, y: c.y * coordScale + offY, bits });
+  }
+  return out;
+}
+function featuresFromSquare(sqImg, target, coordScale, offX, offY) {
+  const im = sqImg.clone().resize(target, target);
+  const gray = blur3Arr(grayArray(im));
+  const { g: gg, w: gw, h: gh } = gray;
+  const magAt = (x, y) => {
+    let mx = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx < 1 || yy < 1 || xx >= gw - 1 || yy >= gh - 1) continue;
+      const i = yy * gw + xx;
+      const gx = (gg[i - gw + 1] + 2 * gg[i + 1] + gg[i + gw + 1]) - (gg[i - gw - 1] + 2 * gg[i - 1] + gg[i + gw - 1]);
+      const gy = (gg[i + gw - 1] + 2 * gg[i + gw] + gg[i + gw + 1]) - (gg[i - gw - 1] + 2 * gg[i - gw] + gg[i - gw + 1]);
+      const m = Math.abs(gx) + Math.abs(gy);
+      if (m > mx) mx = m;
+    }
+    return mx;
+  };
+  let corners = fastCorners(gray, 14, 9).filter((c) => magAt(c.x, c.y) >= 120);
+  if (corners.length < 30) {
+    const extra = fastCorners(gray, 9, 6).concat(harrisCorners(gray)).filter((c) => magAt(c.x, c.y) >= 90);
+    for (const c of extra) {
+      let dup = false;
+      for (const p of corners) { const dx = p.x - c.x, dy = p.y - c.y; if (dx * dx + dy * dy < 25) { dup = true; break; } }
+      if (!dup) corners.push(c);
+    }
+  }
+  return briefWithOffset(gray, corners.slice(0, 260), coordScale, offX, offY);
+}
+function extractZoomFeatures(img) {
+  const sq = centerSquareImg(img);
+  const m = sq.bitmap.width;
+  let out = [];
+  for (const f of [1.0, 0.62, 0.38]) {
+    const cs = Math.round(m * f), off = Math.round((m - cs) / 2);
+    const crop = f === 1 ? sq : sq.clone().crop(off, off, cs, cs);
+    const offRef = off * 480 / m;
+    out = out.concat(featuresFromSquare(crop, 480, f, offRef, offRef));
+    out = out.concat(featuresFromSquare(crop, 340, f * 480 / 340, offRef, offRef));
+  }
+  return out;
+}
+const POPCOUNT = new Uint8Array(256);
+for (let i = 1; i < 256; i++) POPCOUNT[i] = (i & 1) + POPCOUNT[i >> 1];
+function descWords(bits) { const w = new Uint32Array(8); for (let i = 0; i < 8; i++) w[i] = bits[i * 4] | (bits[i * 4 + 1] << 8) | (bits[i * 4 + 2] << 16) | (bits[i * 4 + 3] << 24); return w; }
+function hamWords(a, b) { let n = 0; for (let i = 0; i < 8; i++) { const x = a[i] ^ b[i]; n += POPCOUNT[x & 255] + POPCOUNT[(x >> 8) & 255] + POPCOUNT[(x >> 16) & 255] + POPCOUNT[(x >> 24) & 255]; } return n; }
+function strictMatches(qd, sd) {
+  const qw = qd.map((q) => descWords(q.bits)), sw = sd.map((s) => descWords(s.bits));
+  const qBest = qw.map((q) => {
+    let bi = -1, bd = 999, sd2 = 999;
+    for (let i = 0; i < sw.length; i++) { const d = hamWords(q, sw[i]); if (d < bd) { sd2 = bd; bd = d; bi = i; } else if (d < sd2) sd2 = d; }
+    return { bi, bd, sd2 };
+  });
+  const sBest = sw.map((s) => { let bi = -1, bd = 999; for (let i = 0; i < qw.length; i++) { const d = hamWords(s, qw[i]); if (d < bd) { bd = d; bi = i; } } return bi; });
+  const pairs = [];
+  qBest.forEach((mm, qi) => {
+    if (mm.bd <= 56 && mm.bd < mm.sd2 * 0.85 && sBest[mm.bi] === qi) pairs.push({ q: qd[qi], s: sd[mm.bi], qi, bd: mm.bd });
+    else if (mm.bd <= 34) {
+      const cands = [];
+      for (let i = 0; i < sw.length; i++) { const d = hamWords(qw[qi], sw[i]); if (d <= 34) cands.push([d, i]); }
+      cands.sort((a, b) => a[0] - b[0]);
+      for (const [d, i] of cands.slice(0, 3)) pairs.push({ q: qd[qi], s: sd[i], qi, bd: d });
+    }
+  });
+  return pairs;
+}
+function ransacBestV3(pairs) {
+  if (pairs.length < 3) return pairs.slice();
+  let best = null; let seed = 987654;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (let it = 0; it < 400; it++) {
+    const i = Math.floor(rnd() * pairs.length); let j = Math.floor(rnd() * pairs.length); if (j === i) j = (j + 1) % pairs.length;
+    const p1 = pairs[i], p2 = pairs[j];
+    if (p1.qi === p2.qi) continue;
+    const dqx = p2.q.x - p1.q.x, dqy = p2.q.y - p1.q.y, dsx = p2.s.x - p1.s.x, dsy = p2.s.y - p1.s.y;
+    const lq = Math.hypot(dqx, dqy), ls = Math.hypot(dsx, dsy);
+    if (lq < 18 || ls < 18) continue;
+    const scale = ls / lq; if (scale < 0.4 || scale > 2.5) continue;
+    const cos = (dqx * dsx + dqy * dsy) / (lq * ls), sin = (dqx * dsy - dqy * dsx) / (lq * ls);
+    const inlMap = new Map();
+    for (const p of pairs) {
+      const px = p1.s.x + scale * (cos * (p.q.x - p1.q.x) - sin * (p.q.y - p1.q.y));
+      const py = p1.s.y + scale * (sin * (p.q.x - p1.q.x) + cos * (p.q.y - p1.q.y));
+      if (Math.hypot(px - p.s.x, py - p.s.y) <= 7) { const prev = inlMap.get(p.qi); if (!prev || p.bd < prev.bd) inlMap.set(p.qi, p); }
+    }
+    if (!best || inlMap.size > best.size) best = inlMap;
+  }
+  return best ? [...best.values()] : [];
+}
+function featScoreV3(qd, sd) {
+  if (!qd.length || !sd.length) return 0;
+  const pairs = strictMatches(qd, sd);
+  const inl = ransacBestV3(pairs);
+  let bestW = 0;
+  const win = 170, step = 34;
+  for (let wx = 0; wx <= 480 - win; wx += step) for (let wy = 0; wy <= 480 - win; wy += step) {
+    let s = 0;
+    for (const p of inl) if (p.q.x >= wx && p.q.x < wx + win && p.q.y >= wy && p.q.y < wy + win) s += Math.max(0, 1 - p.bd / 56);
+    if (s > bestW) bestW = s;
+  }
+  return bestW / (bestW + 6);
+}
+async function computePhotoV3(buf) {
+  const img = await Jimp.read(buf);
+  const eFull = edgeMapSq(centerCropSq(img, 1));
+  const eCrop = edgeMapSq(centerCropSq(img, 0.55));
+  const feat = extractZoomFeatures(img);
+  let emb = null;
+  if (embState === 'ready') {
+    emb = [await embedImg(img), await embedImg(embCenterCrop(img, 0.55)), await embedImg(embCenterCrop(img, 0.38))];
+  }
+  return {
+    v: 3, emb,
+    edgeF: packEdge(eFull), edgeC: packEdge(eCrop),
+    feat: feat.map((f) => [Math.round(f.x), Math.round(f.y), Buffer.from(f.bits).toString('base64')]),
+  };
+}
+async function v3ForPhoto(dataUri) {
+  const buf = signatureFromDataUri(dataUri);
+  if (!buf) return null;
+  if (embState === 'loading' || embState === 'idle') await embWaitReady(8000);
+  try {
+    const v3 = await computePhotoV3(buf);
+    return v3.emb ? v3 : null; // tanpa embedding -> biar backfill yang mengisi
+  } catch (_) { return null; }
+}
+function parsePhotoV3(json) {
+  try {
+    const o = JSON.parse(json);
+    if (!o || o.v !== 3 || !o.emb) return null;
+    o.feat = (o.feat || []).map(([x, y, b]) => ({ x, y, bits: new Uint8Array(Buffer.from(b, 'base64')) }));
+    return o;
+  } catch (_) { return null; }
+}
+async function queryPhotoV3(buf) {
+  const img = await Jimp.read(buf);
+  const c55 = embCenterCrop(img, 0.55);
+  const embs = [await embedImg(img), await embedImg(c55), await embedImg(embCenterCrop(img, 0.38)),
+    await embedImg(c55.clone().rotate(90)), await embedImg(c55.clone().rotate(180)), await embedImg(c55.clone().rotate(270))];
+  const eFull = edgeMapSq(centerCropSq(img, 1));
+  const eCrop = edgeMapSq(centerCropSq(img, 0.55));
+  return {
+    embs,
+    eFull: { dt: distanceTransform(eFull.edge), pts: eFull.pts },
+    eCrop: { dt: distanceTransform(eCrop.edge), pts: eCrop.pts },
+    feat: extractZoomFeatures(img),
+  };
+}
+function handTermV3(query3, v3) {
+  const sF = unpackEdge(v3.edgeF), sC = unpackEdge(v3.edgeC);
+  const chamF = chamferScore(query3.eFull.pts, distanceTransform(sF.edge), sF.pts, query3.eFull.dt);
+  const chamC = chamferScore(query3.eCrop.pts, distanceTransform(sC.edge), sC.pts, query3.eCrop.dt);
+  const cham = 0.5 * chamF + 0.5 * chamC;
+  const feat = featScoreV3(query3.feat, v3.feat);
+  return 0.55 * cham + 0.45 * feat;
+}
+async function backfillPhotoV3Batch(limit) {
+  if (embState !== 'ready') return 0;
+  const rows = db.prepare("SELECT id, photo FROM item_photos WHERE photo_sig3 IS NULL OR photo_sig3 = '' LIMIT ?").all(limit);
+  for (const r of rows) {
+    const v3 = await v3ForPhoto(r.photo);
+    db.prepare('UPDATE item_photos SET photo_sig3 = ? WHERE id = ?').run(v3 ? JSON.stringify(v3) : 'ERR', r.id);
+  }
+  return rows.length;
+}
+function pendingPhotoV3() {
+  return db.prepare("SELECT COUNT(*) c FROM item_photos WHERE photo_sig3 IS NULL OR photo_sig3 = ''").get().c;
+}
+let photoV3LoopRunning = false;
+async function photoV3BackfillLoop() {
+  if (photoV3LoopRunning) return;
+  photoV3LoopRunning = true;
+  try {
+    while (pendingPhotoV3() > 0) {
+      if (embState === 'off' || embState === 'failed') break;
+      if (embState !== 'ready') { await new Promise((r) => setTimeout(r, 3000)); continue; }
+      await backfillPhotoV3Batch(4);
+      await new Promise((r) => setTimeout(r, 60));
+    }
+  } catch (_) { /* backfill per-request tetap jalan sebagai cadangan */ }
+  photoV3LoopRunning = false;
+}
 // ---------- foto barang (v32: beberapa foto per barang) ----------
 const MAX_PHOTOS = 8; // batas foto per barang
 function itemPhotos(itemId) {
@@ -1026,6 +1472,8 @@ async function applyItemPhotos(itemId, photos) {
       p.hist = sig ? JSON.stringify(sig.hist) : '';
       const v2 = await v2ForPhoto(p.data);
       p.sig2 = v2 ? JSON.stringify(v2) : 'ERR';
+      const v3 = await v3ForPhoto(p.data);
+      p.sig3 = v3 ? JSON.stringify(v3) : '';
     }
   }
   withTx(() => {
@@ -1035,8 +1483,8 @@ async function applyItemPhotos(itemId, photos) {
     }
     plan.forEach((p, i) => {
       if (p.keep) db.prepare('UPDATE item_photos SET sort = ? WHERE id = ?').run(i, p.keep.id);
-      else db.prepare('INSERT INTO item_photos (item_id, photo, photo_hash, photo_hist, photo_sig2, sort, created_at) VALUES (?,?,?,?,?,?,?)')
-        .run(itemId, p.data, p.hash, p.hist, p.sig2 || '', i, nowIso());
+      else db.prepare('INSERT INTO item_photos (item_id, photo, photo_hash, photo_hist, photo_sig2, photo_sig3, sort, created_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run(itemId, p.data, p.hash, p.hist, p.sig2 || '', p.sig3 || '', i, nowIso());
     });
     syncPrimaryPhoto(itemId);
   });
@@ -1092,7 +1540,8 @@ async function backfillPhotoHashes() {
     syncPrimaryPhoto(r.item_id);
   }
   await backfillPhotoV2Batch(8);
-  return pendingPhotoV2();
+  await backfillPhotoV3Batch(4);
+  return embState === 'ready' ? pendingPhotoV3() : pendingPhotoV2();
 }
 
 // ---------- barang ----------
@@ -2468,12 +2917,82 @@ app.post('/api/search/photo', requireAuth, async (req, res) => {
   if (photo.length > 1500000) return fail(res, 400, 'Foto terlalu besar (maks ~1 MB setelah dikompres).');
   const qbuf = signatureFromDataUri(photo);
   if (!qbuf) return fail(res, 400, 'Foto tidak bisa dibaca. Coba foto lain.');
-  let query;
-  try { query = await queryPhotoV2(qbuf); } catch (_) { return fail(res, 400, 'Foto tidak bisa dibaca. Coba foto lain.'); }
-  const legacyQuery = await signatureForPhoto(photo);
   const pendingBackfill = await backfillPhotoHashes();
   const totalItems = db.prepare('SELECT COUNT(*) c FROM items').get().c;
   const withPhoto = db.prepare('SELECT COUNT(DISTINCT item_id) c FROM item_photos').get().c;
+  // v38: jalur embedding bila model siap; selain itu jalur v2 lama.
+  if (embState === 'loading' || embState === 'idle') await embWaitReady(10000);
+  let query3 = null;
+  if (embState === 'ready') { try { query3 = await queryPhotoV3(qbuf); } catch (_) { query3 = null; } }
+  if (query3) {
+    const hashed = db.prepare("SELECT COUNT(DISTINCT item_id) c FROM item_photos WHERE photo_sig3 IS NOT NULL AND photo_sig3 != '' AND photo_sig3 != 'ERR'").get().c;
+    const rows = db.prepare(`SELECT p.item_id, p.photo_sig3, p.photo_sig2, p.photo_hash, p.photo_hist, i.name, i.fd_code, i.stock, i.unit
+      FROM item_photos p JOIN items i ON i.id = p.item_id
+      WHERE (p.photo_sig3 IS NOT NULL AND p.photo_sig3 != '' AND p.photo_sig3 != 'ERR')
+         OR (p.photo_sig2 IS NOT NULL AND p.photo_sig2 != '' AND p.photo_sig2 != 'ERR')
+         OR (p.photo_hash IS NOT NULL AND p.photo_hash != '' AND p.photo_hash != 'ERR')`).all();
+    const byItem = new Map();
+    for (const r of rows) {
+      let it = byItem.get(r.item_id);
+      if (!it) { it = { id: r.item_id, name: r.name, fd_code: r.fd_code || '', stock: r.stock, unit: r.unit || 'PCS', emb: -1, v3: null, v2rows: [] }; byItem.set(r.item_id, it); }
+      const v3 = (r.photo_sig3 && r.photo_sig3 !== 'ERR') ? parsePhotoV3(r.photo_sig3) : null;
+      if (v3) {
+        const e = embScore(query3.embs, v3.emb);
+        if (e > it.emb) { it.emb = e; it.v3 = v3; }
+      } else {
+        it.v2rows.push(r);
+      }
+    }
+    const scored = [];
+    const withV3 = [...byItem.values()].filter((it) => it.v3).sort((a, b) => b.emb - a.emb);
+    withV3.forEach((it, idx) => {
+      const embTerm = Math.max(0, Math.min(1, (it.emb - 0.35) / 0.5));
+      let fin = 0.62 * embTerm;
+      if (idx < 12) fin += 0.38 * handTermV3(query3, it.v3);
+      scored.push({ id: it.id, name: it.name, fd_code: it.fd_code, stock: it.stock, unit: it.unit, score: fin });
+    });
+    // barang yang fotonya belum ter-backfill v3: nilai lewat jalur v2 (penalti kecil)
+    const noV3 = [...byItem.values()].filter((it) => !it.v3 && it.v2rows.length);
+    if (noV3.length) {
+      let query2 = null;
+      try { query2 = await queryPhotoV2(qbuf); } catch (_) {}
+      const legacyQuery = await signatureForPhoto(photo);
+      if (query2) {
+        for (const it of noV3) {
+          let best = 0;
+          for (const r of it.v2rows) {
+            let g = 0, v2 = null;
+            if (r.photo_sig2 && r.photo_sig2 !== 'ERR') { v2 = parsePhotoV2(r.photo_sig2); if (v2) g = globalScoreV2(query2.vars, v2.sig); }
+            if (!v2 && legacyQuery && r.photo_hash && r.photo_hash !== 'ERR') { try { g = photoScore(legacyQuery, { hash: r.photo_hash, hist: r.photo_hist }); } catch (_) { g = 0; } }
+            let fin;
+            if (v2) {
+              const f = featScore(query2.feat, v2.feat);
+              fin = 0.66 * Math.min(1, f.score * 2.4) + 0.34 * g;
+              if (f.inl < 3 && g >= 0.92) fin = Math.max(fin, g * 0.9);
+              else if (f.inl < 3 && g >= 0.90) fin = Math.max(fin, g * 0.72);
+            } else fin = g * 0.6;
+            if (fin > best) best = fin;
+          }
+          scored.push({ id: it.id, name: it.name, fd_code: it.fd_code, stock: it.stock, unit: it.unit, score: best * 0.92 });
+        }
+      }
+    }
+    for (const s of scored) {
+      s.score = Math.round(s.score * 1000) / 1000;
+      s.label = s.score >= 0.75 ? 'Sangat mirip' : s.score >= PHOTO3_THRESHOLD ? 'Mirip' : 'Kurang mirip';
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const matches = scored.filter((s) => s.score >= PHOTO3_THRESHOLD).slice(0, 5);
+    return ok(res, {
+      results: matches.length ? matches : scored.slice(0, 3),
+      totalItems, withPhoto, hashed, pendingBackfill,
+      threshold: PHOTO3_THRESHOLD,
+      hasMatch: matches.length > 0,
+    });
+  }
+  let query;
+  try { query = await queryPhotoV2(qbuf); } catch (_) { return fail(res, 400, 'Foto tidak bisa dibaca. Coba foto lain.'); }
+  const legacyQuery = await signatureForPhoto(photo);
   const hashed = db.prepare("SELECT COUNT(DISTINCT item_id) c FROM item_photos WHERE photo_sig2 IS NOT NULL AND photo_sig2 != '' AND photo_sig2 != 'ERR'").get().c;
   const rows = db.prepare(`SELECT p.item_id, p.photo_sig2, p.photo_hash, p.photo_hist, i.name, i.fd_code, i.stock, i.unit
     FROM item_photos p JOIN items i ON i.id = p.item_id
@@ -2880,7 +3399,7 @@ app.post('/api/admin/recompress-photos', requireAuth, requireAdmin, async (req, 
     const out = await shrinkPhoto(r.photo);
     if (out === r.photo) continue;
     beforeBytes += r.photo.length; afterBytes += out.length; shrunk++;
-    db.prepare('UPDATE item_photos SET photo = ?, photo_hash = NULL, photo_hist = NULL WHERE id = ?').run(out, r.id);
+    db.prepare('UPDATE item_photos SET photo = ?, photo_hash = NULL, photo_hist = NULL, photo_sig2 = \'\', photo_sig3 = \'\' WHERE id = ?').run(out, r.id);
     touchedItems.add(r.item_id);
   }
   for (const itemId of touchedItems) syncPrimaryPhoto(itemId);
@@ -2945,4 +3464,5 @@ app.listen(PORT, () => {
   console.log('Gudang Sparepart jalan di http://localhost:' + PORT);
   console.log('Database: ' + DB_PATH);
   photoV2BackfillLoop(); // v37: hitung sidik v2 foto lama di latar
+  initEmbedding(); // v38: unduh model embedding + backfill sidik v3 di latar
 });

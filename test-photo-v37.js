@@ -34,7 +34,7 @@ async function waitUp() {
   return false;
 }
 function startServer() {
-  const srv = spawn('node', ['server.js'], { cwd: __dirname, env: Object.assign({}, process.env, { PORT: '3109', DB_PATH }), stdio: ['ignore', 'pipe', 'pipe'] });
+  const srv = spawn('node', ['server.js'], { cwd: __dirname, env: Object.assign({}, process.env, { PORT: '3109', DB_PATH, GUDANG_NO_EMB: '1' }), stdio: ['ignore', 'pipe', 'pipe'] });
   srv.stdout.on('data', () => {}); srv.stderr.on('data', (d) => process.stderr.write('[srv] ' + d));
   return srv;
 }
