@@ -118,7 +118,7 @@ async function cropRotate(dataUri) {
     const top1 = r.json.results[0];
     console.log('     hasil exact-A:', JSON.stringify(r.json.results));
     check('exact: ranking 1 = A', top1 && top1.fd_code === 'FD-PHOTO-A', JSON.stringify(top1));
-    check('exact: skor 1.0', top1 && top1.score === 1, 'skor=' + (top1 && top1.score));
+    check('exact: skor >= 0.95 (v2)', top1 && top1.score >= 0.95, 'skor=' + (top1 && top1.score));
     check('exact: hasMatch true', r.json.hasMatch === true);
     check('exact: D tanpa foto tidak muncul', !r.json.results.some((x) => x.fd_code === 'FD-PHOTO-D'));
     check('exact: withPhoto=3', r.json.withPhoto === 3, 'withPhoto=' + r.json.withPhoto);
@@ -136,7 +136,7 @@ async function cropRotate(dataUri) {
     r = await admin.j('/api/search/photo', { photo: photoU });
     console.log('     hasil unrelated:', JSON.stringify(r.json.results));
     check('unrelated: hasMatch false', r.json.hasMatch === false);
-    check('unrelated: skor terbaik < 0.6', r.json.results.length === 0 || r.json.results[0].score < 0.6, 'best=' + (r.json.results[0] && r.json.results[0].score));
+    check('unrelated: skor terbaik < ambang v2', r.json.results.length === 0 || r.json.results[0].score < r.json.threshold, 'best=' + (r.json.results[0] && r.json.results[0].score));
 
     console.log('== 5. Backfill: barang berfoto lama tanpa sidik ikut ditemukan ==');
     const db2 = new DatabaseSync(DB_PATH);

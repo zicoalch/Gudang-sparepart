@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS item_photos (
   photo TEXT NOT NULL,
   photo_hash TEXT DEFAULT '',
   photo_hist TEXT DEFAULT '',
+  photo_sig2 TEXT DEFAULT '',
   sort INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
@@ -167,6 +168,14 @@ for (const col of ['photo_hash TEXT DEFAULT \'\'', 'photo_hist TEXT DEFAULT \'\'
   const name = col.split(' ')[0];
   const has = db.prepare("SELECT COUNT(*) c FROM pragma_table_info('items') WHERE name = ?").get(name).c;
   if (!has) db.exec('ALTER TABLE items ADD COLUMN ' + col);
+}
+
+// migrasi v37: sidik foto generasi 2 (JSON: sidik global pHash/dHash/grid +
+// deskriptor fitur FAST/BRIEF) untuk "Cari pakai Foto" yang lebih akurat.
+// Kolom aditif saja; isinya di-backfill bertahap dari foto tersimpan.
+{
+  const has = db.prepare("SELECT COUNT(*) c FROM pragma_table_info('item_photos') WHERE name = 'photo_sig2'").get().c;
+  if (!has) db.exec("ALTER TABLE item_photos ADD COLUMN photo_sig2 TEXT DEFAULT ''");
 }
 
 // migrasi v32 multi-foto: foto lama di items.photo dipindah menjadi foto
@@ -659,6 +668,315 @@ function photoScore(query, stored) {
   for (let i = 0; i < 64; i++) inter += Math.min(query.hist[i], hist[i]);
   return 0.4 * (1 - ham / 64) + 0.6 * inter;
 }
+// ---------- cari pakai foto v2 (v37) ----------
+// Algoritma lama (dHash 9x8 + histogram warna global) terlalu didominasi
+// latar: barang berbeda yang difoto di rak/meja yang sama skornya tinggi
+// sehingga hasil sering salah. v2 memakai dua lapis:
+//  1) Sidik global pada potongan persegi tengah: pHash DCT 64-bit +
+//     dHash 256-bit + grid warna 4x4 (spasial, sel tengah berbobot lebih).
+//     Dipakai menyaring kandidat (query dicoba 4 rotasi x 2 potongan).
+//  2) Pencocokan fitur lokal FAST + deskriptor BRIEF berorientasi, diveri-
+//     fikasi RANSAC kemiripan (rotasi+skala+geser): menghitung titik khas
+//     barang yang benar-benar cocok, bukan latarnya.
+// Skor akhir = 0.66 * min(1, skorFitur*2.4) + 0.34 * skorGlobal.
+// Ambang "cukup mirip" 0.44 (kalibrasi adegan gudang sintetis berlatar
+// bervariasi: 35/36 query barang benar jadi peringkat 1; tak ada barang
+// salah yang melewati ambang; barang tak dikenal skor 0.38).
+const PHOTO2_THRESHOLD = 0.44;
+function centerSquareImg(img) {
+  const m = Math.min(img.bitmap.width, img.bitmap.height);
+  const x = Math.round((img.bitmap.width - m) / 2), y = Math.round((img.bitmap.height - m) / 2);
+  return img.clone().crop(x, y, m, m);
+}
+function dct2d32(m) {
+  const N = 32;
+  const tmp = Array.from({ length: N }, () => new Array(N).fill(0));
+  const out = Array.from({ length: N }, () => new Array(N).fill(0));
+  for (let y = 0; y < N; y++) for (let u = 0; u < N; u++) { let s = 0; for (let x = 0; x < N; x++) s += m[y][x] * Math.cos((2 * x + 1) * u * Math.PI / (2 * N)); tmp[y][u] = s; }
+  for (let x = 0; x < N; x++) for (let v = 0; v < N; v++) { let s = 0; for (let y = 0; y < N; y++) s += tmp[y][x] * Math.cos((2 * y + 1) * v * Math.PI / (2 * N)); out[v][x] = s; }
+  return out;
+}
+function sigFromSquareV2(sq) {
+  const g32 = sq.clone().resize(32, 32).grayscale();
+  const m = [];
+  for (let y = 0; y < 32; y++) { m.push([]); for (let x = 0; x < 32; x++) m[y].push(Jimp.intToRGBA(g32.getPixelColor(x, y)).r); }
+  const d = dct2d32(m);
+  const block = [];
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) block.push(d[y][x]);
+  const sorted = block.slice(1).sort((a, b) => a - b);
+  const med = sorted[Math.floor(sorted.length / 2)];
+  let p = 0n;
+  for (let i = 0; i < 64; i++) p = (p << 1n) | (block[i] > med ? 1n : 0n);
+  const g17 = sq.clone().resize(17, 16).grayscale();
+  let dh = 0n;
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const a = Jimp.intToRGBA(g17.getPixelColor(x, y)).r, b = Jimp.intToRGBA(g17.getPixelColor(x + 1, y)).r;
+    dh = (dh << 1n) | (a > b ? 1n : 0n);
+  }
+  // hash tepi: magnitudo gradien (Sobel sederhana) -> dHash 256-bit.
+  // Membantu barang polos bertekstur minim yang kontur bentuknya kuat.
+  const ge = sq.clone().resize(34, 32).grayscale();
+  const mag = [];
+  for (let y = 0; y < 32; y++) {
+    mag.push([]);
+    for (let x = 0; x < 32; x++) {
+      const gx = Jimp.intToRGBA(ge.getPixelColor(x + 2, y)).r - Jimp.intToRGBA(ge.getPixelColor(x, y)).r;
+      const gy = Jimp.intToRGBA(ge.getPixelColor(x + 1, Math.min(31, y + 1))).r - Jimp.intToRGBA(ge.getPixelColor(x + 1, Math.max(0, y - 1))).r;
+      mag[y].push(Math.abs(gx) + Math.abs(gy));
+    }
+  }
+  let eh = 0n;
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let a = 0, b = 0;
+    for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) { a += mag[y * 2 + dy][x * 2 + dx]; b += mag[y * 2 + dy][x * 2 + dx + 1]; }
+    eh = (eh << 1n) | (a > b ? 1n : 0n);
+  }
+  const c64 = sq.clone().resize(64, 64);
+  const grid = [];
+  for (let gy = 0; gy < 4; gy++) for (let gx = 0; gx < 4; gx++) {
+    let r = 0, g = 0, b = 0;
+    for (let y = gy * 16; y < gy * 16 + 16; y++) for (let x = gx * 16; x < gx * 16 + 16; x++) { const px = Jimp.intToRGBA(c64.getPixelColor(x, y)); r += px.r; g += px.g; b += px.b; }
+    grid.push(Math.round(r / 256), Math.round(g / 256), Math.round(b / 256));
+  }
+  return { p: p.toString(16).padStart(16, '0'), d: dh.toString(16).padStart(64, '0'), e: eh.toString(16).padStart(64, '0'), c: grid };
+}
+function sigGlobalV2(img) {
+  const sq = centerSquareImg(img);
+  const m = sq.bitmap.width, cs = Math.round(m * 0.62), off = Math.round((m - cs) / 2);
+  return { full: sigFromSquareV2(sq), center: sigFromSquareV2(sq.clone().crop(off, off, cs, cs)) };
+}
+function colorGridSim(a, b) {
+  const wts = [1, 1.4, 1.4, 1, 1.4, 2, 2, 1.4, 1.4, 2, 2, 1.4, 1, 1.4, 1.4, 1];
+  let sum = 0, ws = 0;
+  for (let i = 0; i < 16; i++) {
+    const dr = a[i * 3] - b[i * 3], dg = a[i * 3 + 1] - b[i * 3 + 1], db = a[i * 3 + 2] - b[i * 3 + 2];
+    sum += wts[i] * Math.sqrt(dr * dr + dg * dg + db * db) / (255 * Math.sqrt(3)); ws += wts[i];
+  }
+  return 1 - sum / ws;
+}
+function sigScoreV2(q, s) {
+  return 0.34 * (1 - hammingHex(q.p, s.p) / 64) + 0.30 * (1 - hammingHex(q.d, s.d) / 256)
+    + 0.16 * (1 - hammingHex(q.e, s.e || s.d) / 256) + 0.2 * colorGridSim(q.c, s.c);
+}
+function globalScoreV2(qVars, sSig) {
+  let best = 0;
+  for (const q of qVars) for (const sv of [sSig.full, sSig.center]) { const sc = sigScoreV2(q, sv); if (sc > best) best = sc; }
+  return best;
+}
+// --- fitur lokal: FAST + BRIEF berorientasi ---
+function grayArray(img) {
+  const w = img.bitmap.width, h = img.bitmap.height;
+  const g = new Float32Array(w * h); const d = img.bitmap.data;
+  for (let i = 0; i < w * h; i++) g[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  return { g, w, h };
+}
+function blur3Arr({ g, w, h }) {
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let s = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < w && yy >= 0 && yy < h) { s += g[yy * w + xx]; n++; } }
+    out[y * w + x] = s / n;
+  }
+  return { g: out, w, h };
+}
+const FAST_CIRCLE = [[0,-3],[1,-3],[2,-2],[3,-1],[3,0],[3,1],[2,2],[1,3],[0,3],[-1,3],[-2,2],[-3,1],[-3,0],[-3,-1],[-2,-2],[-1,-3]];
+function fastCorners({ g, w, h }, thresh = 14, arcMin = 9) {
+  const corners = [];
+  for (let y = 3; y < h - 3; y++) for (let x = 3; x < w - 3; x++) {
+    const c = g[y * w + x];
+    const vals = FAST_CIRCLE.map(([dx, dy]) => g[(y + dy) * w + x + dx]);
+    let bright = 0, dark = 0;
+    for (const i of [0, 4, 8, 12]) { if (vals[i] > c + thresh) bright++; else if (vals[i] < c - thresh) dark++; }
+    if (bright < 3 && dark < 3) continue;
+    const arc = (cmp) => { let best = 0, cur = 0; for (let i = 0; i < 32; i++) { if (cmp(vals[i % 16])) { cur++; best = Math.max(best, cur); } else cur = 0; } return best; };
+    if (arc((v) => v > c + thresh) < arcMin && arc((v) => v < c - thresh) < arcMin) continue;
+    let score = 0; for (const v of vals) score += Math.abs(v - c);
+    corners.push({ x, y, score });
+  }
+  corners.sort((a, b) => b.score - a.score);
+  const picked = []; const cellCount = new Map();
+  for (const c of corners) {
+    if (c.x < 17 || c.y < 17 || c.x >= w - 17 || c.y >= h - 17) continue;
+    const gx = Math.floor(c.x / (w / 6)), gy = Math.floor(c.y / (h / 6));
+    const cell = gx + ':' + gy;
+    const cap = (gx >= 2 && gx <= 3 && gy >= 2 && gy <= 3) ? 80 : 26;
+    if ((cellCount.get(cell) || 0) >= cap) continue;
+    let ok = true;
+    for (const p of picked) { const dx = p.x - c.x, dy = p.y - c.y; if (dx * dx + dy * dy < 25) { ok = false; break; } }
+    if (ok) { picked.push(c); cellCount.set(cell, (cellCount.get(cell) || 0) + 1); }
+    if (picked.length >= 520) break;
+  }
+  return picked;
+}
+const BRIEF_PATTERN = (() => {
+  let seed = 1234567;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const gauss = () => (rnd() + rnd() + rnd() - 1.5) / 1.5;
+  const pairs = [];
+  for (let i = 0; i < 256; i++) pairs.push([Math.round(gauss() * 15), Math.round(gauss() * 15), Math.round(gauss() * 15), Math.round(gauss() * 15)]);
+  return pairs;
+})();
+function briefDescriptors(grayBlur, corners, scaleTag) {
+  const { g, w } = grayBlur; const out = [];
+  for (const c of corners) {
+    let m10 = 0, m01 = 0;
+    for (let dy = -15; dy <= 15; dy++) for (let dx = -15; dx <= 15; dx++) { if (dx * dx + dy * dy > 225) continue; const v = g[(c.y + dy) * w + c.x + dx]; m10 += dx * v; m01 += dy * v; }
+    const a = Math.atan2(m01, m10); const cos = Math.cos(a), sin = Math.sin(a);
+    const bits = new Uint8Array(32);
+    for (let i = 0; i < 256; i++) {
+      const [x1, y1, x2, y2] = BRIEF_PATTERN[i];
+      const rx1 = Math.round(x1 * cos - y1 * sin), ry1 = Math.round(x1 * sin + y1 * cos);
+      const rx2 = Math.round(x2 * cos - y2 * sin), ry2 = Math.round(x2 * sin + y2 * cos);
+      if (g[(c.y + ry1) * w + c.x + rx1] < g[(c.y + ry2) * w + c.x + rx2]) bits[i >> 3] |= (1 << (i & 7));
+    }
+    out.push({ x: c.x * scaleTag, y: c.y * scaleTag, bits });
+  }
+  return out;
+}
+function featuresAtScale(img, maxDim) {
+  const im = img.clone();
+  const m = Math.max(im.bitmap.width, im.bitmap.height);
+  if (m > maxDim) im.resize(Math.round(im.bitmap.width * maxDim / m), Math.round(im.bitmap.height * maxDim / m));
+  const eff = Math.max(im.bitmap.width, im.bitmap.height);
+  const gray = blur3Arr(grayArray(im));
+  let corners = fastCorners(gray, 14, 9);
+  if (corners.length < 30) {
+    // foto miskin tekstur (permukaan polos): longgarkan FAST dan tambahkan
+    // sudut Harris (menangkap sudut kontur bentuk, mis. sudut persegi/cincin
+    // yang tidak lolos uji busur FAST)
+    const extra = fastCorners(gray, 9, 6).concat(harrisCorners(gray));
+    for (const c of extra) {
+      let dup = false;
+      for (const p of corners) { const dx = p.x - c.x, dy = p.y - c.y; if (dx * dx + dy * dy < 25) { dup = true; break; } }
+      if (!dup) corners.push(c);
+    }
+  }
+  return briefDescriptors(gray, corners, 480 / eff);
+}
+// Sudut Harris: respons R = det(M) - 0.04*trace(M)^2 dari tensor struktur
+// Sobel yang dihaluskan 3x3; ambil maksimum lokal di atas 0.5% R maksimum.
+function harrisCorners({ g, w, h }) {
+  const ix = new Float32Array(w * h), iy = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    ix[i] = (g[i - w + 1] + 2 * g[i + 1] + g[i + w + 1]) - (g[i - w - 1] + 2 * g[i - 1] + g[i + w - 1]);
+    iy[i] = (g[i + w - 1] + 2 * g[i + w] + g[i + w + 1]) - (g[i - w - 1] + 2 * g[i - w] + g[i - w + 1]);
+  }
+  const R = new Float32Array(w * h);
+  let maxR = 0;
+  for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+    let sxx = 0, syy = 0, sxy = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const i = (y + dy) * w + x + dx; sxx += ix[i] * ix[i]; syy += iy[i] * iy[i]; sxy += ix[i] * iy[i]; }
+    const det = sxx * syy - sxy * sxy, tr = sxx + syy;
+    const r = det - 0.04 * tr * tr;
+    R[y * w + x] = r;
+    if (r > maxR) maxR = r;
+  }
+  if (maxR <= 0) return [];
+  const cand = [];
+  const thr = maxR * 0.005;
+  for (let y = 17; y < h - 17; y++) for (let x = 17; x < w - 17; x++) {
+    const r = R[y * w + x];
+    if (r <= thr) continue;
+    let isMax = true;
+    for (let dy = -2; dy <= 2 && isMax; dy++) for (let dx = -2; dx <= 2; dx++) { if ((dx || dy) && R[(y + dy) * w + x + dx] > r) { isMax = false; break; } }
+    if (isMax) cand.push({ x, y, score: r });
+  }
+  cand.sort((a, b) => b.score - a.score);
+  const picked = [];
+  for (const c of cand) {
+    let ok = true;
+    for (const p of picked) { const dx = p.x - c.x, dy = p.y - c.y; if (dx * dx + dy * dy < 25) { ok = false; break; } }
+    if (ok) picked.push(c);
+    if (picked.length >= 160) break;
+  }
+  return picked;
+}
+function extractFeatures(img, scales) {
+  const native = Math.max(img.bitmap.width, img.bitmap.height);
+  const targets = [...new Set(scales.map((s) => Math.min(s, native)))];
+  let out = [];
+  for (const t of targets) out = out.concat(featuresAtScale(img, t));
+  return out;
+}
+function hamBits32(a, b) { let n = 0; for (let i = 0; i < 32; i++) { let x = a[i] ^ b[i]; while (x) { n += x & 1; x >>= 1; } } return n; }
+function mutualMatches(qd, sd) {
+  const qBest = qd.map((q) => {
+    let bi = -1, bd = 999, sd2 = 999;
+    for (let i = 0; i < sd.length; i++) { const d = hamBits32(q.bits, sd[i].bits); if (d < bd) { sd2 = bd; bd = d; bi = i; } else if (d < sd2) sd2 = d; }
+    return { bi, bd, sd2 };
+  });
+  const sBest = sd.map((s) => { let bi = -1, bd = 999; for (let i = 0; i < qd.length; i++) { const d = hamBits32(s.bits, qd[i].bits); if (d < bd) { bd = d; bi = i; } } return bi; });
+  const pairs = [];
+  qBest.forEach((mm, qi) => {
+    if (mm.bd <= 60 && mm.bd < mm.sd2 * 0.88 && sBest[mm.bi] === qi) {
+      pairs.push({ q: qd[qi], s: sd[mm.bi], qi });
+    } else if (mm.bd <= 44) {
+      // struktur berulang (mis. sudut L identik): terima semua kandidat
+      // sangat dekat; RANSAC geometri yang memilah pasangan yang konsisten
+      const cands = [];
+      for (let i = 0; i < sd.length; i++) { const d = hamBits32(qd[qi].bits, sd[i].bits); if (d <= 44) cands.push([d, i]); }
+      cands.sort((a, b) => a[0] - b[0]);
+      for (const [, i] of cands.slice(0, 6)) pairs.push({ q: qd[qi], s: sd[i], qi });
+    }
+  });
+  return pairs;
+}
+function ransacInliers(pairs) {
+  if (pairs.length < 3) return new Set(pairs.map((p) => p.qi)).size;
+  let best = 0; let seed = 987654;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (let it = 0; it < 240; it++) {
+    const i = Math.floor(rnd() * pairs.length); let j = Math.floor(rnd() * pairs.length); if (j === i) j = (j + 1) % pairs.length;
+    const p1 = pairs[i], p2 = pairs[j];
+    if (p1.qi === p2.qi) continue;
+    const dqx = p2.q.x - p1.q.x, dqy = p2.q.y - p1.q.y, dsx = p2.s.x - p1.s.x, dsy = p2.s.y - p1.s.y;
+    const lq = Math.hypot(dqx, dqy), ls = Math.hypot(dsx, dsy);
+    if (lq < 18 || ls < 18) continue;
+    const scale = ls / lq; if (scale < 0.45 || scale > 2.2) continue;
+    const cos = (dqx * dsx + dqy * dsy) / (lq * ls), sin = (dqx * dsy - dqy * dsx) / (lq * ls);
+    const inlSet = new Set();
+    for (const p of pairs) {
+      const px = p1.s.x + scale * (cos * (p.q.x - p1.q.x) - sin * (p.q.y - p1.q.y));
+      const py = p1.s.y + scale * (sin * (p.q.x - p1.q.x) + cos * (p.q.y - p1.q.y));
+      if (Math.hypot(px - p.s.x, py - p.s.y) <= 7) inlSet.add(p.qi);
+    }
+    if (inlSet.size > best) best = inlSet.size;
+  }
+  return best;
+}
+function featScore(qd, sd) {
+  if (!qd.length || !sd.length) return { score: 0, inl: 0 };
+  const pairs = mutualMatches(qd, sd);
+  const inl = ransacInliers(pairs);
+  return { score: inl / Math.min(qd.length, sd.length), inl };
+}
+async function computePhotoV2(buf) {
+  const img = await Jimp.read(buf);
+  const sig = sigGlobalV2(img);
+  const feat = extractFeatures(img, [480, 360, 270]);
+  return { v: 2, sig, feat: feat.map((f) => [Math.round(f.x), Math.round(f.y), Buffer.from(f.bits).toString('base64')]) };
+}
+async function v2ForPhoto(dataUri) {
+  const buf = signatureFromDataUri(dataUri);
+  if (!buf) return null;
+  try { return await computePhotoV2(buf); } catch (_) { return null; }
+}
+function parsePhotoV2(json) {
+  try {
+    const o = JSON.parse(json);
+    if (!o || o.v !== 2 || !o.sig) return null;
+    o.feat = (o.feat || []).map(([x, y, b]) => ({ x, y, bits: new Uint8Array(Buffer.from(b, 'base64')) }));
+    return o;
+  } catch (_) { return null; }
+}
+async function queryPhotoV2(buf) {
+  const img = await Jimp.read(buf);
+  const vars = [];
+  for (const rot of [0, 45, 90, 135, 180, 225, 270, 315]) { const r = rot ? img.clone().rotate(rot) : img; const s = sigGlobalV2(r); vars.push(s.full, s.center); }
+  const feat = extractFeatures(img, [640, 480, 360]);
+  return { vars, feat };
+}
 // ---------- foto barang (v32: beberapa foto per barang) ----------
 const MAX_PHOTOS = 8; // batas foto per barang
 function itemPhotos(itemId) {
@@ -706,6 +1024,8 @@ async function applyItemPhotos(itemId, photos) {
       const sig = await signatureForPhoto(p.data);
       p.hash = sig ? sig.hash : '';
       p.hist = sig ? JSON.stringify(sig.hist) : '';
+      const v2 = await v2ForPhoto(p.data);
+      p.sig2 = v2 ? JSON.stringify(v2) : 'ERR';
     }
   }
   withTx(() => {
@@ -715,8 +1035,8 @@ async function applyItemPhotos(itemId, photos) {
     }
     plan.forEach((p, i) => {
       if (p.keep) db.prepare('UPDATE item_photos SET sort = ? WHERE id = ?').run(i, p.keep.id);
-      else db.prepare('INSERT INTO item_photos (item_id, photo, photo_hash, photo_hist, sort, created_at) VALUES (?,?,?,?,?,?)')
-        .run(itemId, p.data, p.hash, p.hist, i, nowIso());
+      else db.prepare('INSERT INTO item_photos (item_id, photo, photo_hash, photo_hist, photo_sig2, sort, created_at) VALUES (?,?,?,?,?,?,?)')
+        .run(itemId, p.data, p.hash, p.hist, p.sig2 || '', i, nowIso());
     });
     syncPrimaryPhoto(itemId);
   });
@@ -728,6 +1048,33 @@ async function applyItemPhotos(itemId, photos) {
 // gagal di-decode ditandai 'ERR' agar tidak diulang terus. Kembalikan jumlah
 // yang masih tertunda. (v32: bekerja di item_photos; foto utama yang baru
 // ter-hash ikut disinkronkan ke items.)
+// v37: sekalian backfill sidik v2 (batch lebih kecil, 8/panggilan, karena
+// ekstraksi fitur lebih berat); nilai kembalian = foto yang belum punya v2.
+async function backfillPhotoV2Batch(limit) {
+  const rows = db.prepare("SELECT id, photo FROM item_photos WHERE photo_sig2 IS NULL OR photo_sig2 = '' LIMIT ?").all(limit);
+  for (const r of rows) {
+    const v2 = await v2ForPhoto(r.photo);
+    db.prepare('UPDATE item_photos SET photo_sig2 = ? WHERE id = ?').run(v2 ? JSON.stringify(v2) : 'ERR', r.id);
+  }
+  return rows.length;
+}
+function pendingPhotoV2() {
+  return db.prepare("SELECT COUNT(*) c FROM item_photos WHERE photo_sig2 IS NULL OR photo_sig2 = ''").get().c;
+}
+// Loop latar saat boot: selesaikan backfill v2 untuk semua foto lama tanpa
+// memblokir request (istirahat singkat antar-batch).
+let photoV2LoopRunning = false;
+async function photoV2BackfillLoop() {
+  if (photoV2LoopRunning) return;
+  photoV2LoopRunning = true;
+  try {
+    while (pendingPhotoV2() > 0) {
+      await backfillPhotoV2Batch(6);
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  } catch (_) { /* backfill per-request tetap jalan sebagai cadangan */ }
+  photoV2LoopRunning = false;
+}
 async function backfillPhotoHashes() {
   // jaring pengaman: barang yang items.photo-nya terisi tapi belum punya
   // baris item_photos (mis. data lama yang masuk setelah boot) dipindah
@@ -744,7 +1091,8 @@ async function backfillPhotoHashes() {
     else db.prepare("UPDATE item_photos SET photo_hash = 'ERR' WHERE id = ?").run(r.id);
     syncPrimaryPhoto(r.item_id);
   }
-  return db.prepare("SELECT COUNT(*) c FROM item_photos WHERE photo_hash IS NULL OR photo_hash = ''").get().c;
+  await backfillPhotoV2Batch(8);
+  return pendingPhotoV2();
 }
 
 // ---------- barang ----------
@@ -2106,44 +2454,81 @@ app.get('/api/items/:id/photos/:photoId', requireAuth, (req, res) => {
 });
 
 // ---------- cari pakai foto ----------
-// Terima foto query (data URI JPEG, sudah dikecilkan client-side), hitung sidiknya,
-// bandingkan dengan sidik tersimpan, kembalikan 5 yang paling mirip.
-// Barang berfoto yang belum punya sidik di-backfill bertahap (maks 25/panggilan).
+// Terima foto query (data URI JPEG, sudah dikecilkan client-side), hitung
+// sidik v2-nya (global + fitur lokal), saring kandidat dengan skor global,
+// lalu peringkat akhir memakai pencocokan fitur (lihat blok v2 di atas).
+// Foto lama yang belum punya sidik v2 di-backfill bertahap (loop boot +
+// maks 8/panggilan di sini); selama belum ter-backfill, foto itu dinilai
+// dari sidik lamanya dengan penalti kecil.
 app.post('/api/search/photo', requireAuth, async (req, res) => {
   const photo = req.body && req.body.photo;
   if (!photo || typeof photo !== 'string' || !photo.startsWith('data:image/')) {
     return fail(res, 400, 'Foto tidak valid.');
   }
   if (photo.length > 1500000) return fail(res, 400, 'Foto terlalu besar (maks ~1 MB setelah dikompres).');
-  const query = await signatureForPhoto(photo);
-  if (!query) return fail(res, 400, 'Foto tidak bisa dibaca. Coba foto lain.');
+  const qbuf = signatureFromDataUri(photo);
+  if (!qbuf) return fail(res, 400, 'Foto tidak bisa dibaca. Coba foto lain.');
+  let query;
+  try { query = await queryPhotoV2(qbuf); } catch (_) { return fail(res, 400, 'Foto tidak bisa dibaca. Coba foto lain.'); }
+  const legacyQuery = await signatureForPhoto(photo);
   const pendingBackfill = await backfillPhotoHashes();
   const totalItems = db.prepare('SELECT COUNT(*) c FROM items').get().c;
   const withPhoto = db.prepare('SELECT COUNT(DISTINCT item_id) c FROM item_photos').get().c;
-  const hashed = db.prepare("SELECT COUNT(DISTINCT item_id) c FROM item_photos WHERE photo_hash IS NOT NULL AND photo_hash != '' AND photo_hash != 'ERR'").get().c;
-  // v32: bandingkan dengan SEMUA foto; per barang ambil skor foto terbaiknya
-  const rows = db.prepare(`SELECT p.item_id, p.photo_hash, p.photo_hist, i.name, i.fd_code, i.stock, i.unit
+  const hashed = db.prepare("SELECT COUNT(DISTINCT item_id) c FROM item_photos WHERE photo_sig2 IS NOT NULL AND photo_sig2 != '' AND photo_sig2 != 'ERR'").get().c;
+  const rows = db.prepare(`SELECT p.item_id, p.photo_sig2, p.photo_hash, p.photo_hist, i.name, i.fd_code, i.stock, i.unit
     FROM item_photos p JOIN items i ON i.id = p.item_id
-    WHERE p.photo_hash IS NOT NULL AND p.photo_hash != '' AND p.photo_hash != 'ERR'`).all();
-  const bestByItem = new Map();
+    WHERE (p.photo_sig2 IS NOT NULL AND p.photo_sig2 != '' AND p.photo_sig2 != 'ERR')
+       OR (p.photo_hash IS NOT NULL AND p.photo_hash != '' AND p.photo_hash != 'ERR')`).all();
+  // lapis 1: skor global per foto (v2 bila ada, sidik lama sebagai proksi)
+  const byItem = new Map();
   for (const r of rows) {
-    const score = photoScore(query, { hash: r.photo_hash, hist: r.photo_hist });
-    const prev = bestByItem.get(r.item_id);
-    if (!prev || score > prev.score) {
-      bestByItem.set(r.item_id, {
-        id: r.item_id, name: r.name, fd_code: r.fd_code || '', stock: r.stock, unit: r.unit || 'PCS',
-        score: Math.round(score * 1000) / 1000,
-        label: score >= 0.8 ? 'Sangat mirip' : score >= PHOTO_SIM_THRESHOLD ? 'Mirip' : 'Kurang mirip',
-      });
+    let g = 0, v2 = null;
+    if (r.photo_sig2 && r.photo_sig2 !== 'ERR') {
+      v2 = parsePhotoV2(r.photo_sig2);
+      if (v2) g = globalScoreV2(query.vars, v2.sig);
     }
+    if (!v2 && legacyQuery && r.photo_hash && r.photo_hash !== 'ERR') {
+      try { g = photoScore(legacyQuery, { hash: r.photo_hash, hist: r.photo_hist }); } catch (_) { g = 0; }
+    }
+    let it = byItem.get(r.item_id);
+    if (!it) { it = { id: r.item_id, name: r.name, fd_code: r.fd_code || '', stock: r.stock, unit: r.unit || 'PCS', bestG: 0, photos: [] }; byItem.set(r.item_id, it); }
+    it.photos.push({ g, v2 });
+    if (g > it.bestG) it.bestG = g;
   }
-  const scored = [...bestByItem.values()].sort((a, b) => b.score - a.score).slice(0, 5);
-  const best = scored.length ? scored[0].score : 0;
+  // kandidat: 80 barang dengan skor global terbaik
+  const candidates = [...byItem.values()].sort((a, b) => b.bestG - a.bestG).slice(0, 80);
+  // lapis 2: skor akhir per barang = foto terbaiknya
+  const scored = [];
+  for (const it of candidates) {
+    let best = 0;
+    for (const ph of it.photos) {
+      let fin;
+      if (ph.v2) {
+        const f = featScore(query.feat, ph.v2.feat);
+        fin = 0.66 * Math.min(1, f.score * 2.4) + 0.34 * ph.g;
+        // foto nyaris identik tapi miskin fitur (mis. permukaan polos):
+        // sidik global yang sangat tinggi tetap dipercaya
+        if (f.inl < 3 && ph.g >= 0.92) fin = Math.max(fin, ph.g * 0.9);
+        else if (f.inl < 3 && ph.g >= 0.90) fin = Math.max(fin, ph.g * 0.72);
+      } else {
+        fin = ph.g * 0.6; // belum ter-backfill v2: penalti sementara
+      }
+      if (fin > best) best = fin;
+    }
+    scored.push({
+      id: it.id, name: it.name, fd_code: it.fd_code, stock: it.stock, unit: it.unit,
+      score: Math.round(best * 1000) / 1000,
+      label: best >= 0.75 ? 'Sangat mirip' : best >= PHOTO2_THRESHOLD ? 'Mirip' : 'Kurang mirip',
+    });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const matches = scored.filter((s) => s.score >= PHOTO2_THRESHOLD).slice(0, 5);
+  const hasMatch = matches.length > 0;
   ok(res, {
-    results: scored,
+    results: hasMatch ? matches : scored.slice(0, 3),
     totalItems, withPhoto, hashed, pendingBackfill,
-    threshold: PHOTO_SIM_THRESHOLD,
-    hasMatch: best >= PHOTO_SIM_THRESHOLD,
+    threshold: PHOTO2_THRESHOLD,
+    hasMatch,
   });
 });
 
@@ -2559,4 +2944,5 @@ app.use((req, res) => {
 app.listen(PORT, () => {
   console.log('Gudang Sparepart jalan di http://localhost:' + PORT);
   console.log('Database: ' + DB_PATH);
+  photoV2BackfillLoop(); // v37: hitung sidik v2 foto lama di latar
 });

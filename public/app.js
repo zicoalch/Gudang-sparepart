@@ -982,7 +982,7 @@ $('#btn-run-photo-search').addEventListener('click', async () => {
       return;
     }
     const pct = (s) => Math.round(s * 100) + '%';
-    const simClass = (s) => (s >= 0.8 ? 'sim-high' : s >= 0.6 ? 'sim-mid' : 'sim-low');
+    const simClass = (s) => (s >= 0.75 ? 'sim-high' : s >= (r.threshold || 0.44) ? 'sim-mid' : 'sim-low');
     let html = '';
     if (!r.hasMatch) {
       html += '<p class="error">Tidak ada barang yang mirip — coba foto lebih dekat dengan cahaya yang terang. Di bawah ini 3 yang paling mendekati:</p>';
