@@ -444,11 +444,13 @@ function applyQrPageSize() {
   if (!st) { st = document.createElement('style'); st.id = 'qr-page-style'; document.head.appendChild(st); }
   st.textContent = '@page { size: ' + QR_PAPER_SIZES[qrPaper()] + '; margin: 8mm; }';
 }
-// Format keluaran Cetak QR: 'pdf' (dialog cetak) atau 'png' (unduh gambar per halaman).
+// Format keluaran Cetak QR: 'pdf' (dialog cetak), 'png' (gambar per halaman),
+// atau 'ai' (file vektor Adobe Illustrator — AI modern berbasis PDF; QR digambar
+// sebagai garis vektor dan teks tetap bisa diedit).
 function qrFormat() {
   const sel = $('#qr-format');
   const v = (sel && sel.value) || localStorage.getItem('qrFormat') || 'pdf';
-  return v === 'png' ? 'png' : 'pdf';
+  return (v === 'png' || v === 'ai') ? v : 'pdf';
 }
 // --- Ekspor PNG: gambar digambar manual di canvas meniru tata letak cetak ---
 const QR_PAPER_MM = { a4: [210, 297], f4: [210, 330] };
@@ -581,8 +583,136 @@ async function renderQrPng(items, title) {
   }
   setHint('PNG selesai: ' + pages.length + ' halaman (' + paperKey.toUpperCase() + ', 200 DPI). Bila unduhan berikutnya tertahan, izinkan unduhan banyak file untuk situs ini.');
 }
+// --- Ekspor AI (vektor): PDF vektor ditulis manual, disimpan sebagai .ai ---
+function wrapLines(measure, text, maxW) {
+  const words = String(text || '').split(/\s+/).filter(Boolean);
+  if (!words.length) return [''];
+  const lines = [];
+  let cur = '';
+  const pushLong = (w) => {
+    let part = '';
+    for (const ch of w) {
+      if (measure(part + ch) > maxW && part) { lines.push(part); part = ch; } else part += ch;
+    }
+    return part;
+  };
+  for (const w of words) {
+    const cand = cur ? cur + ' ' + w : w;
+    if (measure(cand) <= maxW) { cur = cand; continue; }
+    if (cur) lines.push(cur);
+    cur = measure(w) <= maxW ? w : pushLong(w);
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+function pdfEscapeText(s) {
+  return String(s || '').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
+    .replace(/[^\x20-\x7E]/g, (c) => { const code = c.charCodeAt(0); return code <= 255 ? '\\' + code.toString(8).padStart(3, '0') : '?'; });
+}
+function buildAiPdf(items, vectors, title, qrMm, paperKey, measure) {
+  const L = qrLayoutCols(qrMm, paperKey);
+  const pt = (mmv) => mmv * 72 / 25.4;
+  const pageW = pt(L.pageW), pageH = pt(L.pageH);
+  const namePt = 7.5, codePt = 7, titlePt = 13;
+  const nameLineHmm = namePt * 25.4 / 72 * 1.15;
+  const codeLineHmm = codePt * 25.4 / 72 * 1.15;
+  const textWpt = pt(L.cardW - 3);
+  const wrapped = items.map((it) => ({
+    nameLines: wrapLines((t) => measure(t, true, namePt), it.name, textWpt),
+    codeLines: wrapLines((t) => measure(t, false, codePt), it.fd_code || it.barcode || '', textWpt),
+  }));
+  const cardHeights = wrapped.map((w) => 2 + qrMm + 1.5 + w.nameLines.length * nameLineHmm + w.codeLines.length * codeLineHmm + 2);
+  const titleBlockMm = titlePt * 25.4 / 72 * 1.15 + 4;
+  const pages = qrPaginate(cardHeights, L.cols, L.pageH, L.margin, L.gap, L.margin + titleBlockMm);
+  const f = (n) => String(Math.round(n * 100) / 100);
+  const textOp = (txt, bold, sizePt, cx, topMm) => {
+    const tw = measure(txt, bold, sizePt);
+    return 'BT /' + (bold ? 'F1' : 'F2') + ' ' + sizePt + ' Tf ' + f(cx - tw / 2) + ' ' + f(pageH - pt(topMm) - sizePt * 0.8) + ' Td (' + pdfEscapeText(txt) + ') Tj ET\n';
+  };
+  const pageStreams = pages.map((rows, p) => {
+    let s = '1 1 1 rg 0 0 ' + f(pageW) + ' ' + f(pageH) + ' re f\n';
+    if (p === 0) { s += '0 0 0 rg ' + textOp(title || 'QR Code Sparepart', true, titlePt, pageW / 2, L.margin); }
+    for (const row of rows) row.items.forEach((idx, c) => {
+      const vec = vectors[idx];
+      const xMm = L.margin + c * (L.cardW + L.gap), yMm = row.y, hMm = cardHeights[idx];
+      const x = pt(xMm), w = pt(L.cardW), h = pt(hMm), yTop = pageH - pt(yMm), yBot = yTop - h;
+      const r = pt(2), k = r * 0.5523;
+      s += '0.6 0.6 0.6 RG ' + f(pt(0.3)) + ' w ';
+      s += f(x + r) + ' ' + f(yBot) + ' m ' + f(x + w - r) + ' ' + f(yBot) + ' l ' + f(x + w - r + k) + ' ' + f(yBot) + ' ' + f(x + w) + ' ' + f(yBot + r - k) + ' ' + f(x + w) + ' ' + f(yBot + r) + ' c ';
+      s += f(x + w) + ' ' + f(yTop - r) + ' l ' + f(x + w) + ' ' + f(yTop - r + k) + ' ' + f(x + w - r + k) + ' ' + f(yTop) + ' ' + f(x + w - r) + ' ' + f(yTop) + ' c ';
+      s += f(x + r) + ' ' + f(yTop) + ' l ' + f(x + r - k) + ' ' + f(yTop) + ' ' + f(x) + ' ' + f(yTop - r + k) + ' ' + f(x) + ' ' + f(yTop - r) + ' c ';
+      s += f(x) + ' ' + f(yBot + r) + ' l ' + f(x) + ' ' + f(yBot + r - k) + ' ' + f(x + r - k) + ' ' + f(yBot) + ' ' + f(x + r) + ' ' + f(yBot) + ' c S\n';
+      if (vec && vec.size) {
+        const N = vec.size, total = N + 4, mod = pt(qrMm) / total;
+        const qx = x + (w - pt(qrMm)) / 2 + 2 * mod;
+        const qTop = yTop - pt(2) - 2 * mod;
+        s += '0 0 0 rg ';
+        for (let ry = 0; ry < N; ry++) {
+          const rowStr = vec.rows[ry] || '';
+          let runStart = -1;
+          for (let rx = 0; rx <= N; rx++) {
+            const on = rx < N && rowStr[rx] === '1';
+            if (on && runStart < 0) runStart = rx;
+            if (!on && runStart >= 0) { s += f(qx + runStart * mod) + ' ' + f(qTop - (ry + 1) * mod) + ' ' + f((rx - runStart) * mod) + ' ' + f(mod) + ' re f '; runStart = -1; }
+          }
+        }
+        s += '\n';
+      }
+      let tyMm = yMm + 2 + qrMm + 1.5;
+      s += '0 0 0 rg ';
+      for (const ln of wrapped[idx].nameLines) { s += textOp(ln, true, namePt, x + w / 2, tyMm); tyMm += nameLineHmm; }
+      s += '0.2 0.2 0.2 rg ';
+      for (const ln of wrapped[idx].codeLines) { s += textOp(ln, false, codePt, x + w / 2, tyMm); tyMm += codeLineHmm; }
+    });
+    return s;
+  });
+  const objs = [];
+  objs[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objs[2] = '<< /Type /Pages /Kids [' + pages.map((_, p) => (5 + p * 2) + ' 0 R').join(' ') + '] /Count ' + pages.length + ' >>';
+  objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+  objs[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+  pageStreams.forEach((stream, p) => {
+    objs[5 + p * 2] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + f(pageW) + ' ' + f(pageH) + '] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ' + (6 + p * 2) + ' 0 R >>';
+    objs[6 + p * 2] = '<< /Length ' + stream.length + ' >>\nstream\n' + stream + 'endstream';
+  });
+  let out = '%PDF-1.4\n';
+  const offsets = [];
+  for (let i = 1; i < objs.length; i++) { offsets[i] = out.length; out += i + ' 0 obj\n' + objs[i] + '\nendobj\n'; }
+  const xrefPos = out.length;
+  out += 'xref\n0 ' + objs.length + '\n0000000000 65535 f \n';
+  for (let i = 1; i < objs.length; i++) out += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  out += 'trailer\n<< /Size ' + objs.length + ' /Root 1 0 R >>\nstartxref\n' + xrefPos + '\n%%EOF';
+  return out;
+}
+async function renderQrVector(items, title) {
+  const hint = $('#qr-format-hint');
+  const setHint = (t) => { if (hint) hint.textContent = t; };
+  if (!items.length) { setHint('Tidak ada barang untuk dibuatkan file AI.'); return; }
+  setHint('Membuat file AI (vektor)…');
+  const vectors = await Promise.all(items.map(async (it) => {
+    try { const r = await api('/api/items/' + it.id + '/qr-vector'); return { size: r.size, rows: r.rows }; }
+    catch (e) { return null; }
+  }));
+  const meas = document.createElement('canvas').getContext('2d');
+  const measure = (t, bold, sizePt) => {
+    meas.font = (bold ? '700 ' : '400 ') + sizePt + 'px Helvetica, Arial, sans-serif';
+    return meas.measureText(t).width;
+  };
+  const paperKey = qrPaper();
+  const pdf = buildAiPdf(items, vectors, title, qrPrintMm(), paperKey, measure);
+  const blob = new Blob([pdf], { type: 'application/pdf' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'cetak-qr-' + paperKey + '.ai';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  setHint('File AI selesai: cetak-qr-' + paperKey + '.ai (vektor penuh — QR garis, teks bisa diedit di Illustrator).');
+}
 function printQrCodes(items, title) {
   if (qrFormat() === 'png') { renderQrPng(items, title); return; }
+  if (qrFormat() === 'ai') { renderQrVector(items, title); return; }
   const area = $('#print-area');
   applyQrPageSize();
   area.style.setProperty('--qr-mm', String(qrPrintMm()));
@@ -633,7 +763,7 @@ $('#btn-print-qr').addEventListener('click', () => {
     const savedPaper = localStorage.getItem('qrPaper');
     if (savedPaper && QR_PAPER_SIZES[savedPaper]) $('#qr-paper').value = savedPaper;
     const savedFormat = localStorage.getItem('qrFormat');
-    if (savedFormat === 'png' || savedFormat === 'pdf') $('#qr-format').value = savedFormat;
+    if (savedFormat === 'png' || savedFormat === 'pdf' || savedFormat === 'ai') $('#qr-format').value = savedFormat;
     updateQrPickedUI();
   }
 });

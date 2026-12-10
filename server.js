@@ -2874,6 +2874,30 @@ app.get('/api/items/:id/qr', requireAuth, async (req, res) => {
   }
 });
 
+// matriks modul QR (vektor) — dipakai ekspor format AI/SVG di menu Cetak QR;
+// klien menggambar modul sebagai garis vektor, bukan gambar raster
+app.get('/api/items/:id/qr-vector', requireAuth, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const row = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
+  if (!row) return fail(res, 404, 'Barang tidak ditemukan.');
+  const code = cleanStr(row.fd_code) || cleanStr(row.barcode);
+  if (!code) return fail(res, 400, 'Barang ini belum punya Kode FD / barcode untuk dibuatkan QR.');
+  try {
+    const q = QRCode.create(code, { errorCorrectionLevel: 'M' });
+    const size = q.modules.size;
+    const rows = [];
+    for (let y = 0; y < size; y++) {
+      let s = '';
+      for (let x = 0; x < size; x++) s += q.modules.data[y * size + x] ? '1' : '0';
+      rows.push(s);
+    }
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    return ok(res, { size, rows });
+  } catch (e) {
+    return fail(res, 500, 'QR gagal dibuat: ' + e.message);
+  }
+});
+
 // foto barang (thumbnail untuk hasil "Cari pakai Foto") — foto utama (pertama)
 app.get('/api/items/:id/photo', requireAuth, (req, res) => {
   const id = parseInt(req.params.id, 10);
