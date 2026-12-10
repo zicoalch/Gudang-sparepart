@@ -3484,9 +3484,35 @@ app.use((req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
+// Retensi riwayat peminjaman (permintaan user 10 Des 2026): catatan peminjaman
+// yang SUDAH SELESAI (tools dikembalikan; supplier dikembalikan / tidak kembali)
+// lebih dari 30 hari sejak tanggal selesai dihapus otomatis beserta foto bukti
+// pengembaliannya (return_photo tersimpan di baris yang sama). Peminjaman yang
+// masih aktif (dipinjam/dibawa) TIDAK pernah dihapus berapa pun umurnya.
+// Menghapus baris riwayat tidak mengubah stok: stok supplier sudah dipulihkan
+// saat pengembalian dan catatan kartu stok (moves) tetap utuh.
+function cleanupOldLoans() {
+  try {
+    const a = db.prepare(`DELETE FROM loans
+      WHERE status = 'dikembalikan'
+        AND datetime(COALESCE(NULLIF(returned_at, ''), borrowed_at)) < datetime('now', '-30 days')`).run();
+    const b = db.prepare(`DELETE FROM supplier_loans
+      WHERE status IN ('dikembalikan', 'tidak_kembali')
+        AND datetime(COALESCE(NULLIF(returned_at, ''), taken_at)) < datetime('now', '-30 days')`).run();
+    const n = Number(a.changes || 0) + Number(b.changes || 0);
+    if (n > 0) console.log('Retensi peminjaman: ' + n + ' riwayat >30 hari dihapus (tools ' + Number(a.changes || 0) + ', supplier ' + Number(b.changes || 0) + ').');
+    return n;
+  } catch (e) {
+    console.log('Retensi peminjaman gagal: ' + e.message);
+    return 0;
+  }
+}
+
 app.listen(PORT, () => {
   console.log('Gudang Sparepart jalan di http://localhost:' + PORT);
   console.log('Database: ' + DB_PATH);
   photoV2BackfillLoop(); // v37: hitung sidik v2 foto lama di latar
   initEmbedding(); // v38: unduh model embedding + backfill sidik v3 di latar
+  cleanupOldLoans(); // retensi riwayat peminjaman >30 hari
+  setInterval(cleanupOldLoans, 12 * 60 * 60 * 1000).unref();
 });
