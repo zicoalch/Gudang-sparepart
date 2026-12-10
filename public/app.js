@@ -1632,10 +1632,36 @@ let loanFilter = 'all';
 let loanToolQuery = '';
 
 let toolFilterQuery = '';
+// Ikon kecil menyesuaikan nama tools (permintaan user 10 Des 2026).
+function toolIcon(name) {
+  const n = String(name || '').toUpperCase();
+  if (/AVOMETER|MULTIMETER|MULTITESTER|OHMMETER/.test(n)) return '📟';
+  if (/TESTPEN|TES PEN/.test(n)) return '⚡';
+  if (/KACAMATA|GOGGLES|SAFETY GLASSES/.test(n)) return '🥽';
+  if (/KABEL|CABLE/.test(n)) return '🔌';
+  if (/GERINDA|GRINDER/.test(n)) return '💿';
+  if (/BOR|DRILL/.test(n)) return '🛠️';
+  if (/OBENG|SCREWDRIVER/.test(n)) return '🪛';
+  if (/PALU|HAMMER/.test(n)) return '🔨';
+  if (/GERGAJI|SAW/.test(n)) return '🪚';
+  if (/GUNTING/.test(n)) return '✂️';
+  if (/TANG/.test(n)) return '🗜️';
+  if (/METERAN|ROLL METER|METER ROL/.test(n)) return '📏';
+  if (/JANGKA|SIGMAT|CALIPER/.test(n)) return '📐';
+  if (/SENTER|LAMPU/.test(n)) return '🔦';
+  if (/KOMPRESOR/.test(n)) return '💨';
+  if (/LAS|WELD/.test(n)) return '🔥';
+  if (/KUAS|BRUSH/.test(n)) return '🖌️';
+  if (/CAT|PAINT/.test(n)) return '🎨';
+  if (/BAUT|MUR|SEKRUP|SCREW|BOLT/.test(n)) return '🔩';
+  if (/RANTAI|CHAIN/.test(n)) return '⛓️';
+  if (/KUNCI|WRENCH|SPANNER/.test(n)) return '🔧';
+  return '🔧';
+}
 function toolChipHtml(t) {
   const del = IS_ADMIN ? '<button class="tc-del" data-del-tool="' + t.id + '" data-name="' + esc(t.name) + '" title="Hapus tools">✕</button>' : '';
   const badge = t.active_loans ? '<span class="tc-badge">dipinjam ' + t.active_loans + '</span>' : '';
-  return '<div class="tool-chip"><span class="tc-name">🔧 ' + esc(t.name) + '</span><span class="tc-meta">Ditambah ' + esc(t.created_by || '-') + '</span>' + badge + del + '</div>';
+  return '<div class="tool-chip"><span class="tc-name">' + toolIcon(t.name) + ' ' + esc(t.name) + '</span><span class="tc-meta">Ditambah ' + esc(t.created_by || '-') + '</span>' + badge + del + '</div>';
 }
 function renderToolList() {
   const box = $('#tool-list');
@@ -1676,14 +1702,14 @@ function renderLoanToolList() {
   if (!q) { box.innerHTML = '<p class="muted">' + (tools.length ? 'Ketik nama tools untuk memilih.' : (IS_ADMIN ? 'Belum ada tools. Tambahkan dulu di atas.' : 'Belum ada tools. Minta Admin untuk menambahkan tools.')) + '</p>'; return; }
   const list = tools.filter((t) => t.name.toLowerCase().includes(q));
   if (!list.length) { box.innerHTML = '<p class="muted">Tidak ada tools yang cocok.</p>'; return; }
-  box.innerHTML = list.map((t) => '<button class="tool-chip' + (selectedTool && selectedTool.id === t.id ? ' selected' : '') + '" data-tool="' + t.id + '"><span class="tc-name">🔧 ' + esc(t.name) + '</span>' + (t.active_loans ? '<span class="tc-badge">dipinjam ' + t.active_loans + '</span>' : '') + '</button>').join('');
+  box.innerHTML = list.map((t) => '<button class="tool-chip' + (selectedTool && selectedTool.id === t.id ? ' selected' : '') + '" data-tool="' + t.id + '"><span class="tc-name">' + toolIcon(t.name) + ' ' + esc(t.name) + '</span>' + (t.active_loans ? '<span class="tc-badge">dipinjam ' + t.active_loans + '</span>' : '') + '</button>').join('');
   box.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => selectTool(+b.dataset.tool)));
 }
 function selectTool(id) {
   selectedTool = tools.find((t) => t.id === id) || null;
   const sel = $('#loan-tool-selected');
   if (!selectedTool) { sel.classList.add('hidden'); $('#loan-fields').classList.add('hidden'); return; }
-  sel.innerHTML = '<div class="row"><span class="r-name">🔧 ' + esc(selectedTool.name) + '</span><div class="r-sub">Tools dipilih — isi jumlah dan nama peminjam di bawah.</div></div>';
+  sel.innerHTML = '<div class="row"><span class="r-name">' + toolIcon(selectedTool.name) + ' ' + esc(selectedTool.name) + '</span><div class="r-sub">Tools dipilih — isi jumlah dan nama peminjam di bawah.</div></div>';
   sel.classList.remove('hidden');
   $('#loan-fields').classList.remove('hidden');
   loanToolQuery = ''; $('#loan-tool-search').value = '';
@@ -1744,7 +1770,7 @@ function loanRowHtml(l, withReturnBtn) {
     ? ' <button class="btn btn-small btn-primary" data-return="' + l.id + '" data-name="' + esc(l.tool_name) + '">✅ Kembalikan</button>' : '';
   return '<div class="row" data-loan-detail="' + l.id + '">' + photoHtml
     + '<span class="r-stock">−' + fmt(l.qty) + '</span>'
-    + '<span class="r-name">🔧 ' + esc(l.tool_name) + ' ' + loanBadge(l) + '</span>'
+    + '<span class="r-name">' + toolIcon(l.tool_name) + ' ' + esc(l.tool_name) + ' ' + loanBadge(l) + '</span>'
     + '<div class="r-sub">' + esc(l.borrower) + (l.machine ? ' • Mesin ' + esc(l.machine) : '') + ' • ' + sub + btn + '</div></div>';
 }
 function bindLoanRows(box) {
@@ -1827,7 +1853,7 @@ async function openLoanDetail(kind, id, back) {
         + '<dt>Status</dt><dd>' + (l.status === 'dikembalikan' ? 'Dikembalikan ' + fmtDateTimeLocal(l.returned_at) + ' • Oleh ' + esc(l.returned_by || '-') : l.status === 'tidak_kembali' ? 'Ditandai tidak kembali ' + fmtDateTimeLocal(l.returned_at) + ' • Oleh ' + esc(l.returned_by || '-') : 'Dibawa — belum kembali') + '</dd>'
         + '</dl>';
     } else {
-      html += '<h2 style="margin-top:0">🔧 ' + esc(l.tool_name) + ' ' + loanBadge(l) + '</h2>'
+      html += '<h2 style="margin-top:0">' + toolIcon(l.tool_name) + ' ' + esc(l.tool_name) + ' ' + loanBadge(l) + '</h2>'
         + '<dl class="kv">'
         + '<dt>Jumlah</dt><dd><b>' + fmt(l.qty) + ' pcs</b></dd>'
         + '<dt>Dipinjam oleh</dt><dd>' + esc(l.borrower) + '</dd>'
