@@ -1644,6 +1644,8 @@ function renderToolList() {
   $('#tool-count').textContent = tools.length
     ? (q ? 'Menampilkan ' + list.length + ' dari ' + tools.length + ' tools.' : tools.length + ' tools terdaftar.')
     : '';
+  const tgl = $('#btn-toggle-tools');
+  tgl.textContent = '📋 Daftar tools terdaftar (' + tools.length + ') ' + ($('#tool-list-wrap').classList.contains('hidden') ? '▸' : '▾');
   box.innerHTML = list.length ? list.map(toolChipHtml).join('')
     : '<p class="muted">' + (tools.length ? 'Tidak ada tools yang cocok dengan saringan.' : (IS_ADMIN ? 'Belum ada tools. Tambahkan dulu di atas.' : 'Belum ada tools. Minta Admin untuk menambahkan tools.')) + '</p>';
   box.querySelectorAll('[data-del-tool]').forEach((b) => b.addEventListener('click', async () => {
@@ -1662,6 +1664,11 @@ async function loadTools() {
   } catch (e) { $('#tool-list').innerHTML = '<p class="error">' + esc(e.message) + '</p>'; }
 }
 $('#tool-filter').addEventListener('input', (e) => { toolFilterQuery = e.target.value; renderToolList(); });
+$('#btn-toggle-tools').addEventListener('click', () => {
+  const wrap = $('#tool-list-wrap');
+  const open = wrap.classList.toggle('hidden') === false;
+  $('#btn-toggle-tools').textContent = '📋 Daftar tools terdaftar (' + tools.length + ') ' + (open ? '▾' : '▸');
+});
 function renderLoanToolList() {
   const box = $('#loan-tool-list');
   const q = loanToolQuery.trim().toLowerCase();

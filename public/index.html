@@ -440,9 +440,12 @@
           <button type="button" class="btn btn-primary" id="btn-add-tool"><svg class="ico"><use href="#ico-add"/></svg> Tambah Tools</button>
         </span>
         <p id="tool-error" class="error hidden"></p>
-        <input id="tool-filter" placeholder="Saring daftar tools…" autocomplete="off" style="margin-top:8px">
-        <p id="tool-count" class="muted small"></p>
-        <div id="tool-list" class="tool-grid"></div>
+        <button type="button" class="btn btn-block" id="btn-toggle-tools" style="margin-top:8px">📋 Daftar tools terdaftar (0) ▸</button>
+        <div id="tool-list-wrap" class="hidden">
+          <input id="tool-filter" placeholder="Saring daftar tools…" autocomplete="off" style="margin-top:8px">
+          <p id="tool-count" class="muted small"></p>
+          <div id="tool-list" class="tool-grid"></div>
+        </div>
       </div>
 
       <div class="card form">
