@@ -431,8 +431,22 @@ function qrPrintMm() {
   const v = parseInt((sel && sel.value) || localStorage.getItem('qrPrintMm') || '10', 10);
   return [10, 15, 20, 30].includes(v) ? v : 10;
 }
+// Ukuran kertas cetak QR: A4 (210x297mm) atau F4/Folio (210x330mm, kertas stiker).
+// @page size disuntikkan sebelum print supaya PDF benar-benar seukuran kertasnya.
+const QR_PAPER_SIZES = { a4: '210mm 297mm', f4: '210mm 330mm' };
+function qrPaper() {
+  const sel = $('#qr-paper');
+  const v = (sel && sel.value) || localStorage.getItem('qrPaper') || 'a4';
+  return QR_PAPER_SIZES[v] ? v : 'a4';
+}
+function applyQrPageSize() {
+  let st = $('#qr-page-style');
+  if (!st) { st = document.createElement('style'); st.id = 'qr-page-style'; document.head.appendChild(st); }
+  st.textContent = '@page { size: ' + QR_PAPER_SIZES[qrPaper()] + '; margin: 8mm; }';
+}
 function printQrCodes(items, title) {
   const area = $('#print-area');
+  applyQrPageSize();
   area.style.setProperty('--qr-mm', String(qrPrintMm()));
   const cards = items.map((it) => {
     const code = it.fd_code || it.barcode || '';
@@ -478,10 +492,13 @@ $('#btn-print-qr').addEventListener('click', () => {
     $('#qr-all-label').textContent = 'Semua barang pada filter ini' + ($('#inv-count').textContent ? ' (' + $('#inv-count').textContent + ')' : '') + (invSearch ? ' — cari: ' + invSearch : '') + '.';
     const savedMm = localStorage.getItem('qrPrintMm');
     if (savedMm) $('#qr-size').value = savedMm;
+    const savedPaper = localStorage.getItem('qrPaper');
+    if (savedPaper && QR_PAPER_SIZES[savedPaper]) $('#qr-paper').value = savedPaper;
     updateQrPickedUI();
   }
 });
 $('#qr-size').addEventListener('change', () => localStorage.setItem('qrPrintMm', $('#qr-size').value));
+$('#qr-paper').addEventListener('change', () => localStorage.setItem('qrPaper', $('#qr-paper').value));
 $('#btn-qr-pick-close').addEventListener('click', () => $('#qr-pick-box').classList.add('hidden'));
 // ---------- cetak QR: pilih sebagian ----------
 const qrPicked = new Map(); // id -> item (pilihan tersimpan walau ganti kata kunci)
