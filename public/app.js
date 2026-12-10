@@ -1672,8 +1672,10 @@ $('#btn-toggle-tools').addEventListener('click', () => {
 function renderLoanToolList() {
   const box = $('#loan-tool-list');
   const q = loanToolQuery.trim().toLowerCase();
-  const list = tools.filter((t) => !q || t.name.toLowerCase().includes(q));
-  if (!list.length) { box.innerHTML = '<p class="muted">' + (tools.length ? 'Tidak ada tools yang cocok.' : (IS_ADMIN ? 'Belum ada tools. Tambahkan dulu di atas.' : 'Belum ada tools. Minta Admin untuk menambahkan tools.')) + '</p>'; return; }
+  // Daftar pilihan hanya tampil saat nama dicari (permintaan user 10 Des 2026).
+  if (!q) { box.innerHTML = '<p class="muted">' + (tools.length ? 'Ketik nama tools untuk memilih.' : (IS_ADMIN ? 'Belum ada tools. Tambahkan dulu di atas.' : 'Belum ada tools. Minta Admin untuk menambahkan tools.')) + '</p>'; return; }
+  const list = tools.filter((t) => t.name.toLowerCase().includes(q));
+  if (!list.length) { box.innerHTML = '<p class="muted">Tidak ada tools yang cocok.</p>'; return; }
   box.innerHTML = list.map((t) => '<button class="tool-chip' + (selectedTool && selectedTool.id === t.id ? ' selected' : '') + '" data-tool="' + t.id + '"><span class="tc-name">🔧 ' + esc(t.name) + '</span>' + (t.active_loans ? '<span class="tc-badge">dipinjam ' + t.active_loans + '</span>' : '') + '</button>').join('');
   box.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => selectTool(+b.dataset.tool)));
 }
@@ -1684,6 +1686,7 @@ function selectTool(id) {
   sel.innerHTML = '<div class="row"><span class="r-name">🔧 ' + esc(selectedTool.name) + '</span><div class="r-sub">Tools dipilih — isi jumlah dan nama peminjam di bawah.</div></div>';
   sel.classList.remove('hidden');
   $('#loan-fields').classList.remove('hidden');
+  loanToolQuery = ''; $('#loan-tool-search').value = '';
   renderLoanToolList();
   $('#loan-qty').focus();
 }
@@ -1713,6 +1716,7 @@ $('#btn-save-loan').addEventListener('click', async () => {
     const r = await apiJSON('/api/loans', { toolId: selectedTool.id, qty: $('#loan-qty').value, borrower: $('#loan-borrower').value, machine: $('#loan-machine').value });
     toast('Peminjaman tersimpan. "' + r.loan.tool_name + '" ' + fmt(r.loan.qty) + ' pcs dipinjam ' + r.loan.borrower + '. Jatuh tempo ' + fmtDateTimeLocal(r.loan.due_at) + '.');
     $('#loan-qty').value = '1'; $('#loan-borrower').value = ''; $('#loan-machine').value = '';
+    loanToolQuery = ''; $('#loan-tool-search').value = '';
     selectedTool = null;
     $('#loan-tool-selected').classList.add('hidden'); $('#loan-fields').classList.add('hidden');
     renderLoanToolList();
