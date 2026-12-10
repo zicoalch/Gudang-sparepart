@@ -125,6 +125,25 @@ h2 .ico { width: 24px; height: 24px; vertical-align: -4px; }
 
 /* daftar */
 .list { display: flex; flex-direction: column; gap: 8px; }
+/* Daftar tools: chip ringkas 2 kolom di HP supaya tidak scroll panjang (10 Des 2026). */
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.tool-chip {
+  position: relative; background: linear-gradient(180deg, var(--surface), var(--accent-soft));
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 9px 10px;
+  color: var(--text); text-align: left; width: 100%;
+  box-shadow: 0 2px 0 var(--border), 0 4px 10px rgba(2,132,199,.08);
+}
+button.tool-chip { cursor: pointer; font: inherit; min-height: 46px; }
+button.tool-chip:active { background: var(--surface-muted); }
+button.tool-chip.selected { outline: 2px solid var(--accent); background: var(--accent-soft); }
+.tool-chip .tc-name { font-weight: 700; font-size: 13px; line-height: 1.25; display: block; padding-right: 22px; }
+.tool-chip .tc-meta { font-size: 11px; color: var(--muted); margin-top: 3px; display: block; }
+.tool-chip .tc-badge { display: inline-block; font-size: 10px; font-weight: 700; color: var(--on-accent, #fff); background: var(--accent); border-radius: 999px; padding: 1px 7px; margin-top: 4px; }
+.tool-chip .tc-del {
+  position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--danger);
+  font-size: 13px; line-height: 1; cursor: pointer; padding: 0;
+}
 .row {
   background: linear-gradient(180deg, var(--surface), var(--accent-soft)); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 12px 14px; width: 100%; text-align: left; color: var(--text);

@@ -1960,8 +1960,9 @@ app.put('/api/takes/:id', requireAuth, requireAdmin, (req, res) => {
 // ---------- daftar tools (nama saja, tanpa kode) ----------
 // Tools diinput manual oleh Admin/User; peminjaman tools memilih dari daftar ini.
 app.get('/api/tools', requireAuth, (req, res) => {
-  const rows = db.prepare('SELECT * FROM tools ORDER BY name COLLATE NOCASE ASC').all();
-  ok(res, { tools: rows.map((t) => ({ id: t.id, name: t.name, created_at: t.created_at, created_by: t.created_by || '' })) });
+  const rows = db.prepare(`SELECT t.*, (SELECT COUNT(*) FROM loans l WHERE l.tool_id = t.id AND l.status = 'dipinjam') AS active_loans
+    FROM tools t ORDER BY t.name COLLATE NOCASE ASC`).all();
+  ok(res, { tools: rows.map((t) => ({ id: t.id, name: t.name, created_at: t.created_at, created_by: t.created_by || '', active_loans: t.active_loans || 0 })) });
 });
 
 app.post('/api/tools', requireAuth, requireAdmin, (req, res) => {

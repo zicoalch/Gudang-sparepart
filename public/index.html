@@ -440,14 +440,16 @@
           <button type="button" class="btn btn-primary" id="btn-add-tool"><svg class="ico"><use href="#ico-add"/></svg> Tambah Tools</button>
         </span>
         <p id="tool-error" class="error hidden"></p>
-        <div id="tool-list" class="list"></div>
+        <input id="tool-filter" placeholder="Saring daftar tools…" autocomplete="off" style="margin-top:8px">
+        <p id="tool-count" class="muted small"></p>
+        <div id="tool-list" class="tool-grid"></div>
       </div>
 
       <div class="card form">
         <label>Cari tools
           <input id="loan-tool-search" placeholder="Ketik nama tools…" autocomplete="off">
         </label>
-        <div id="loan-tool-list" class="list"></div>
+        <div id="loan-tool-list" class="tool-grid"></div>
         <div id="loan-tool-selected" class="hidden"></div>
         <div id="loan-fields" class="hidden">
           <div class="grid2">

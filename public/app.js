@@ -1631,31 +1631,43 @@ let selectedTool = null;
 let loanFilter = 'all';
 let loanToolQuery = '';
 
-function toolRowHtml(t) {
-  const del = IS_ADMIN ? ' <button class="btn btn-small" data-del-tool="' + t.id + '" data-name="' + esc(t.name) + '">🗑 Hapus</button>' : '';
-  return '<div class="row"><span class="r-name">🔧 ' + esc(t.name) + '</span><div class="r-sub">Ditambah ' + esc(t.created_by || '-') + del + '</div></div>';
+let toolFilterQuery = '';
+function toolChipHtml(t) {
+  const del = IS_ADMIN ? '<button class="tc-del" data-del-tool="' + t.id + '" data-name="' + esc(t.name) + '" title="Hapus tools">✕</button>' : '';
+  const badge = t.active_loans ? '<span class="tc-badge">dipinjam ' + t.active_loans + '</span>' : '';
+  return '<div class="tool-chip"><span class="tc-name">🔧 ' + esc(t.name) + '</span><span class="tc-meta">Ditambah ' + esc(t.created_by || '-') + '</span>' + badge + del + '</div>';
+}
+function renderToolList() {
+  const box = $('#tool-list');
+  const q = toolFilterQuery.trim().toLowerCase();
+  const list = tools.filter((t) => !q || t.name.toLowerCase().includes(q));
+  $('#tool-count').textContent = tools.length
+    ? (q ? 'Menampilkan ' + list.length + ' dari ' + tools.length + ' tools.' : tools.length + ' tools terdaftar.')
+    : '';
+  box.innerHTML = list.length ? list.map(toolChipHtml).join('')
+    : '<p class="muted">' + (tools.length ? 'Tidak ada tools yang cocok dengan saringan.' : (IS_ADMIN ? 'Belum ada tools. Tambahkan dulu di atas.' : 'Belum ada tools. Minta Admin untuk menambahkan tools.')) + '</p>';
+  box.querySelectorAll('[data-del-tool]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Hapus tools "' + b.dataset.name + '"?')) return;
+    try { await apiJSON('/api/tools/' + b.dataset.delTool, undefined, 'DELETE'); toast('Tools dihapus.'); loadTools(); }
+    catch (e) { toast(e.message); }
+  }));
 }
 async function loadTools() {
   try {
     const r = await api('/api/tools');
     tools = r.tools || [];
     if (selectedTool) selectedTool = tools.find((t) => t.id === selectedTool.id) || null;
-    const box = $('#tool-list');
-    box.innerHTML = tools.length ? tools.map(toolRowHtml).join('') : '<p class="muted">' + (IS_ADMIN ? 'Belum ada tools. Tambahkan dulu di atas.' : 'Belum ada tools. Minta Admin untuk menambahkan tools.') + '</p>';
-    box.querySelectorAll('[data-del-tool]').forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm('Hapus tools "' + b.dataset.name + '"?')) return;
-      try { await apiJSON('/api/tools/' + b.dataset.delTool, undefined, 'DELETE'); toast('Tools dihapus.'); loadTools(); }
-      catch (e) { toast(e.message); }
-    }));
+    renderToolList();
     renderLoanToolList();
   } catch (e) { $('#tool-list').innerHTML = '<p class="error">' + esc(e.message) + '</p>'; }
 }
+$('#tool-filter').addEventListener('input', (e) => { toolFilterQuery = e.target.value; renderToolList(); });
 function renderLoanToolList() {
   const box = $('#loan-tool-list');
   const q = loanToolQuery.trim().toLowerCase();
   const list = tools.filter((t) => !q || t.name.toLowerCase().includes(q));
   if (!list.length) { box.innerHTML = '<p class="muted">' + (tools.length ? 'Tidak ada tools yang cocok.' : (IS_ADMIN ? 'Belum ada tools. Tambahkan dulu di atas.' : 'Belum ada tools. Minta Admin untuk menambahkan tools.')) + '</p>'; return; }
-  box.innerHTML = list.map((t) => '<button class="row' + (selectedTool && selectedTool.id === t.id ? ' selected' : '') + '" data-tool="' + t.id + '"><span class="r-name">🔧 ' + esc(t.name) + '</span></button>').join('');
+  box.innerHTML = list.map((t) => '<button class="tool-chip' + (selectedTool && selectedTool.id === t.id ? ' selected' : '') + '" data-tool="' + t.id + '"><span class="tc-name">🔧 ' + esc(t.name) + '</span>' + (t.active_loans ? '<span class="tc-badge">dipinjam ' + t.active_loans + '</span>' : '') + '</button>').join('');
   box.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => selectTool(+b.dataset.tool)));
 }
 function selectTool(id) {
