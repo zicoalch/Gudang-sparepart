@@ -444,7 +444,145 @@ function applyQrPageSize() {
   if (!st) { st = document.createElement('style'); st.id = 'qr-page-style'; document.head.appendChild(st); }
   st.textContent = '@page { size: ' + QR_PAPER_SIZES[qrPaper()] + '; margin: 8mm; }';
 }
+// Format keluaran Cetak QR: 'pdf' (dialog cetak) atau 'png' (unduh gambar per halaman).
+function qrFormat() {
+  const sel = $('#qr-format');
+  const v = (sel && sel.value) || localStorage.getItem('qrFormat') || 'pdf';
+  return v === 'png' ? 'png' : 'pdf';
+}
+// --- Ekspor PNG: gambar digambar manual di canvas meniru tata letak cetak ---
+const QR_PAPER_MM = { a4: [210, 297], f4: [210, 330] };
+function qrLayoutCols(qrMm, paperKey) {
+  const [pageW, pageH] = QR_PAPER_MM[paperKey] || QR_PAPER_MM.a4;
+  const margin = 8, gap = 3;
+  const contentW = pageW - margin * 2;
+  const cardMinW = qrMm + 20;
+  const cols = Math.max(1, Math.floor((contentW + gap) / (cardMinW + gap)));
+  const cardW = (contentW - (cols - 1) * gap) / cols;
+  return { pageW, pageH, margin, gap, contentW, cols, cardW };
+}
+function qrPaginate(cardHeights, cols, pageH, margin, gap, firstPageTop) {
+  const pages = [];
+  let rows = [], y = firstPageTop;
+  for (let i = 0; i < cardHeights.length; i += cols) {
+    const rowIdx = [];
+    let rowH = 0;
+    for (let j = i; j < Math.min(i + cols, cardHeights.length); j++) { rowIdx.push(j); rowH = Math.max(rowH, cardHeights[j]); }
+    if (y + rowH > pageH - margin && rows.length) { pages.push(rows); rows = []; y = margin; }
+    rows.push({ y, rowH, items: rowIdx });
+    y += rowH + gap;
+  }
+  if (rows.length) pages.push(rows);
+  return pages;
+}
+function wrapTextLines(ctx, text, maxW) {
+  const words = String(text || '').split(/\s+/).filter(Boolean);
+  if (!words.length) return [''];
+  const lines = [];
+  let cur = '';
+  const pushLong = (w) => {
+    let part = '';
+    for (const ch of w) {
+      if (ctx.measureText(part + ch).width > maxW && part) { lines.push(part); part = ch; } else part += ch;
+    }
+    return part;
+  };
+  for (const w of words) {
+    const cand = cur ? cur + ' ' + w : w;
+    if (ctx.measureText(cand).width <= maxW) { cur = cand; continue; }
+    if (cur) lines.push(cur);
+    cur = ctx.measureText(w).width <= maxW ? w : pushLong(w);
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+async function renderQrPng(items, title) {
+  const hint = $('#qr-format-hint');
+  const setHint = (t) => { if (hint) hint.textContent = t; };
+  if (!items.length) { setHint('Tidak ada barang untuk dibuatkan PNG.'); return; }
+  setHint('Membuat PNG…');
+  const qrMm = qrPrintMm();
+  const paperKey = qrPaper();
+  const L = qrLayoutCols(qrMm, paperKey);
+  const DPI = 200, pxPerMm = DPI / 25.4;
+  const ptPx = (pt) => pt * DPI / 72;
+  const nameFont = '700 ' + ptPx(7.5) + 'px sans-serif';
+  const codeFont = ptPx(7) + 'px sans-serif';
+  const titleFont = '700 ' + ptPx(13) + 'px sans-serif';
+  const mm = (v) => v * pxPerMm;
+  // muat gambar QR dulu (se-asal, canvas tidak terkontaminasi)
+  const imgs = await Promise.all(items.map((it) => new Promise((res) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = () => res(null);
+    im.src = '/api/items/' + it.id + '/qr';
+  })));
+  const meas = document.createElement('canvas').getContext('2d');
+  const textW = mm(L.cardW - 3);
+  const nameLineHmm = 7.5 * 25.4 / 72 * 1.15;
+  const codeLineHmm = 7 * 25.4 / 72 * 1.15;
+  const wrapped = items.map((it) => {
+    meas.font = nameFont;
+    const nameLines = wrapTextLines(meas, it.name, textW);
+    meas.font = codeFont;
+    const codeLines = wrapTextLines(meas, it.fd_code || it.barcode || '', textW);
+    return { nameLines, codeLines };
+  });
+  const cardHeights = wrapped.map((w) => 2 + qrMm + 1.5 + w.nameLines.length * nameLineHmm + w.codeLines.length * codeLineHmm + 2);
+  const titleBlockMm = 13 * 25.4 / 72 * 1.15 + 4;
+  const pages = qrPaginate(cardHeights, L.cols, L.pageH, L.margin, L.gap, L.margin + titleBlockMm);
+  for (let p = 0; p < pages.length; p++) {
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(mm(L.pageW));
+    cv.height = Math.round(mm(L.pageH));
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = '#000000';
+    ctx.textAlign = 'center';
+    if (p === 0) {
+      ctx.font = titleFont;
+      ctx.textBaseline = 'top';
+      ctx.fillText(title || 'QR Code Sparepart', cv.width / 2, mm(L.margin));
+    }
+    for (const row of pages[p]) {
+      row.items.forEach((idx, c) => {
+        const it = items[idx];
+        const x = mm(L.margin + c * (L.cardW + L.gap));
+        const y = mm(row.y);
+        const wpx = mm(L.cardW), hpx = mm(cardHeights[idx]);
+        ctx.strokeStyle = '#999999';
+        ctx.lineWidth = mm(0.3);
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x, y, wpx, hpx, mm(2)); else ctx.rect(x, y, wpx, hpx);
+        ctx.stroke();
+        const qrPx = mm(qrMm);
+        const img = imgs[idx];
+        if (img) { ctx.imageSmoothingEnabled = false; ctx.drawImage(img, x + (wpx - qrPx) / 2, y + mm(2), qrPx, qrPx); }
+        let ty = y + mm(2 + qrMm + 1.5);
+        ctx.fillStyle = '#000000';
+        ctx.font = nameFont;
+        ctx.textBaseline = 'top';
+        for (const ln of wrapped[idx].nameLines) { ctx.fillText(ln, x + wpx / 2, ty); ty += mm(nameLineHmm); }
+        ctx.fillStyle = '#333333';
+        ctx.font = codeFont;
+        for (const ln of wrapped[idx].codeLines) { ctx.fillText(ln, x + wpx / 2, ty); ty += mm(codeLineHmm); }
+      });
+    }
+    await new Promise((res) => cv.toBlob((blob) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'cetak-qr-' + paperKey + '-halaman-' + (p + 1) + '.png';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => { URL.revokeObjectURL(a.href); res(); }, 350);
+    }, 'image/png'));
+  }
+  setHint('PNG selesai: ' + pages.length + ' halaman (' + paperKey.toUpperCase() + ', 200 DPI). Bila unduhan berikutnya tertahan, izinkan unduhan banyak file untuk situs ini.');
+}
 function printQrCodes(items, title) {
+  if (qrFormat() === 'png') { renderQrPng(items, title); return; }
   const area = $('#print-area');
   applyQrPageSize();
   area.style.setProperty('--qr-mm', String(qrPrintMm()));
@@ -494,11 +632,14 @@ $('#btn-print-qr').addEventListener('click', () => {
     if (savedMm) $('#qr-size').value = savedMm;
     const savedPaper = localStorage.getItem('qrPaper');
     if (savedPaper && QR_PAPER_SIZES[savedPaper]) $('#qr-paper').value = savedPaper;
+    const savedFormat = localStorage.getItem('qrFormat');
+    if (savedFormat === 'png' || savedFormat === 'pdf') $('#qr-format').value = savedFormat;
     updateQrPickedUI();
   }
 });
 $('#qr-size').addEventListener('change', () => localStorage.setItem('qrPrintMm', $('#qr-size').value));
 $('#qr-paper').addEventListener('change', () => localStorage.setItem('qrPaper', $('#qr-paper').value));
+$('#qr-format').addEventListener('change', () => localStorage.setItem('qrFormat', $('#qr-format').value));
 $('#btn-qr-pick-close').addEventListener('click', () => $('#qr-pick-box').classList.add('hidden'));
 // ---------- cetak QR: pilih sebagian ----------
 const qrPicked = new Map(); // id -> item (pilihan tersimpan walau ganti kata kunci)
