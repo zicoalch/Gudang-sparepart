@@ -601,12 +601,17 @@
         <button type="button" class="btn filter-btn" data-so-tab="notes">History SO</button>
       </div>
       <div id="so-form-section">
+        <div id="so-open-wrap" class="card hidden">
+          <h3>SO yang sedang berjalan</h3>
+          <p class="muted small">Boleh lebih dari satu SO sekaligus. Ketuk salah satu untuk pindah sesi — barang yang dicatat masuk ke sesi yang dipilih.</p>
+          <div id="so-open-list" class="list"></div>
+        </div>
         <div id="so-start" class="card form">
-          <label>Judul SO (keterangan — cukup diisi sekali saja)
+          <label>Judul SO baru (keterangan — cukup diisi sekali saja)
             <input id="so-title" type="text" placeholder="Contoh: SO BULANAN ACC" maxlength="200" autocomplete="off">
           </label>
-          <button class="btn btn-primary btn-block" id="btn-start-so">▶ Mulai SO</button>
-          <p class="muted small">Judul ini dipakai untuk semua barang yang dicatat di SO ini, dan muncul sebagai judul di History SO.</p>
+          <button class="btn btn-primary btn-block" id="btn-start-so">▶ Mulai SO baru</button>
+          <p class="muted small">Judul ini dipakai untuk semua barang yang dicatat di SO ini, dan muncul sebagai judul di History SO. SO lain yang sedang berjalan tidak ditutup.</p>
         </div>
         <div id="so-active" class="hidden">
           <div class="card form">

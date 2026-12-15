@@ -2296,23 +2296,57 @@ function setSoTab(tab) {
   if (tab === 'form') loadSoSession();
   if (tab === 'notes') loadSo();
 }
-// Satu sesi SO = satu judul, berisi banyak barang. Barang yang dicatat tetap
-// tersimpan di daftar "Item dalam SO ini" sampai sesi diselesaikan.
-async function loadSoSession() {
+// Satu sesi SO = satu judul, berisi banyak barang. Boleh lebih dari satu
+// sesi terbuka bersamaan: daftar "SO yang sedang berjalan" untuk pindah
+// sesi, barang yang dicatat masuk ke sesi yang sedang dipilih.
+let soOpenSessions = [];
+function renderSoOpenList() {
+  const wrap = $('#so-open-wrap');
+  wrap.classList.toggle('hidden', !soOpenSessions.length);
+  $('#so-open-list').innerHTML = soOpenSessions.map((s) => {
+    const active = soSession && s.id === soSession.id;
+    return '<button type="button" class="row" data-so-open="' + s.id + '">'
+      + '<span class="r-stock">' + fmt(s.item_count) + ' <small>barang</small></span>'
+      + '<span class="r-name">' + esc(s.title) + (active ? ' <span class="badge green">● Dipilih</span>' : '') + '</span>'
+      + '<div class="r-sub">' + fmtDateID(s.date) + ' • dimulai ' + timeOf(s.created_at) + ' WIB'
+      + (active ? ' • barang yang dicatat masuk ke sini' : ' • ketuk untuk pindah ke sesi ini') + '</div></button>';
+  }).join('');
+  $$('#so-open-list [data-so-open]').forEach((b) => b.addEventListener('click', () => {
+    const sess = soOpenSessions.find((s) => s.id === +b.dataset.soOpen);
+    if (sess && (!soSession || sess.id !== soSession.id)) selectSoSession(sess);
+  }));
+}
+function selectSoSession(sess) {
+  soSession = sess || null;
+  // ganti sesi = bersihkan pilihan barang yang sedang tampil
+  soItem = null;
+  lastSoQuery = '';
+  lastSoLiveQuery = '';
+  $('#so-code').value = '';
+  $('#so-counted').value = '';
+  $('#so-suggestions').classList.add('hidden');
+  $('#so-item').classList.add('hidden');
+  $('#so-fields').classList.add('hidden');
+  $('#so-error').classList.add('hidden');
+  $('#so-active').classList.toggle('hidden', !soSession);
+  renderSoOpenList();
+  if (soSession) {
+    $('#so-session-title').textContent = soSession.title;
+    $('#so-session-meta').textContent = fmtDateID(soSession.date) + ' • ' + soSession.item_count + ' barang • dimulai ' + timeOf(soSession.created_at) + ' WIB';
+    loadSoCurrent();
+  }
+}
+async function loadSoSession(preferId) {
   const date = $('#so-date').value || localDate();
   try {
     const r = await api('/api/so/sessions?date=' + date);
-    const open = r.sessions.find((s) => s.status === 'open');
-    soSession = open || null;
-    $('#so-start').classList.toggle('hidden', !!open);
-    $('#so-active').classList.toggle('hidden', !open);
-    if (open) {
-      $('#so-session-title').textContent = open.title;
-      $('#so-session-meta').textContent = fmtDateID(open.date) + ' • ' + open.item_count + ' barang • dimulai ' + timeOf(open.created_at) + ' WIB';
-      loadSoCurrent();
-    } else {
-      soItem = null;
-    }
+    soOpenSessions = r.sessions.filter((s) => s.status === 'open');
+    // pilihan: sesi yang diminta (baru dibuat) > sesi yang sedang dipilih
+    // bila masih terbuka > sesi terbuka terbaru
+    const pick = soOpenSessions.find((s) => s.id === preferId)
+      || (soSession && soOpenSessions.find((s) => s.id === soSession.id))
+      || soOpenSessions[0] || null;
+    selectSoSession(pick);
   } catch (e) { toast(e.message); }
 }
 $('#btn-start-so').addEventListener('click', async () => {
@@ -2323,14 +2357,14 @@ $('#btn-start-so').addEventListener('click', async () => {
   try {
     const r = await apiJSON('/api/so/sessions', { title, date: $('#so-date').value || localDate() });
     $('#so-title').value = '';
-    await loadSoSession();
+    await loadSoSession(r.session.id);
     toast('SO "' + r.session.title + '" dimulai.');
   } catch (e) { toast(e.message); }
   btn.disabled = false;
 });
 $('#btn-finish-so').addEventListener('click', async () => {
   if (!soSession) return;
-  if (!confirm('Selesaikan SO "' + soSession.title + '"? SO ini pindah ke History SO.')) return;
+  if (!confirm('Selesaikan SO "' + soSession.title + '"? SO ini pindah ke History SO. SO lain yang berjalan tetap terbuka.')) return;
   try {
     await apiJSON('/api/so/sessions/' + soSession.id + '/close', {});
     toast('SO "' + soSession.title + '" selesai — sudah masuk History SO.');
@@ -2399,7 +2433,11 @@ async function loadSoCurrent() {
     if (!r.records.length) { box.innerHTML = '<p class="muted">Belum ada barang di SO ini.</p>'; return; }
     box.innerHTML = r.records.map(soRecordRow).join('');
     bindSoAdjust(box, loadSoCurrent);
-    // Perbarui hitungan barang di judul sesi.
+    // Perbarui hitungan barang di judul sesi + daftar sesi berjalan.
+    soSession.item_count = r.records.length;
+    const inList = soOpenSessions.find((s) => s.id === soSession.id);
+    if (inList) inList.item_count = r.records.length;
+    renderSoOpenList();
     $('#so-session-meta').textContent = fmtDateID(soSession.date) + ' • ' + r.records.length + ' barang • dimulai ' + timeOf(soSession.created_at) + ' WIB';
   } catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; }
 }

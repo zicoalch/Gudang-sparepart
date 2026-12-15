@@ -2311,17 +2311,15 @@ app.get('/api/so/sessions', requireAuth, requireAdmin, (req, res) => {
   ok(res, { date, sessions: rows.map((s) => soSessionRow(s, s.cnt)) });
 });
 
-// mulai sesi SO baru (judul diisi sekali saja); sesi lain yang masih terbuka
-// pada tanggal yang sama otomatis ditutup dan pindah ke History SO
+// mulai sesi SO baru (judul diisi sekali saja); boleh lebih dari satu sesi
+// terbuka bersamaan pada tanggal yang sama — sesi lain TIDAK ditutup,
+// masing-masing selesai sendiri lewat tombol Selesai SO
 app.post('/api/so/sessions', requireAuth, requireAdmin, (req, res) => {
   const title = String(req.body.title == null ? '' : req.body.title).trim().slice(0, 200);
   if (!title) return fail(res, 400, 'Judul SO (keterangan) harus diisi.');
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body.date || '') ? req.body.date : todayLocal();
-  const s = withTx(() => {
-    db.prepare("UPDATE so_sessions SET status = 'closed', closed_at = ? WHERE status = 'open' AND date = ?").run(nowIso(), date);
-    const ins = db.prepare("INSERT INTO so_sessions (title, date, status, created_at) VALUES (?, ?, 'open', ?)").run(title, date, nowIso());
-    return db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(ins.lastInsertRowid);
-  });
+  const ins = db.prepare("INSERT INTO so_sessions (title, date, status, created_at) VALUES (?, ?, 'open', ?)").run(title, date, nowIso());
+  const s = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(ins.lastInsertRowid);
   ok(res, { session: soSessionRow(s, 0) });
 });
 
