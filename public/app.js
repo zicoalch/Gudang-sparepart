@@ -2274,7 +2274,8 @@ $('#btn-save-so').addEventListener('click', async () => {
   btn.disabled = true;
   try {
     const r = await apiJSON('/api/so', { itemId: soItem.id, counted: $('#so-counted').value, date: $('#so-date').value || localDate(), session_id: soSession.id });
-    if (r.record.status === 'Sesuai') toast('SO tersimpan — jumlah sesuai dengan stok sistem.');
+    if (r.updated) toast('Barang sudah ada di SO ini — jumlahnya diperbarui jadi ' + fmtQty(r.record.counted) + ' (tidak dobel).');
+    else if (r.record.status === 'Sesuai') toast('SO tersimpan — jumlah sesuai dengan stok sistem.');
     else toast('SO tersimpan — selisih ' + (r.record.diff > 0 ? '+' : '') + fmtQty(r.record.diff) + ' dari stok sistem.');
     $('#so-code').value = ''; $('#so-counted').value = '';
     $('#so-item').classList.add('hidden'); $('#so-fields').classList.add('hidden');
