@@ -2468,18 +2468,13 @@ app.post('/api/so', requireAuth, requireAdmin, (req, res) => {
     sessionId = sid;
     note = sess.title;
   }
-  // Barang yang sama dicatat lagi di sesi yang sama = hitung ulang, bukan
-  // baris baru: jumlah di catatan lama diperbarui (stok sistem & selisih
-  // dihitung dari stok saat ini). Catatan yang stoknya sudah disesuaikan
-  // tidak boleh ditimpa.
+  // Barang yang sama dicatat lagi di sesi yang sama: DITOLAK dengan
+  // peringatan (permintaan user 15 Des 2026) — jumlah lama tidak diubah,
+  // tidak jadi baris dobel. Mau mengubah jumlah: tombol Ubah di catatannya.
   if (sessionId !== null) {
     const dup = db.prepare('SELECT * FROM so_records WHERE session_id = ? AND item_id = ? ORDER BY id ASC LIMIT 1').get(sessionId, item.id);
     if (dup) {
-      if (dup.adjusted === 1) return fail(res, 400, 'Barang ini sudah ada di SO ini dan stoknya sudah disesuaikan. Hapus catatannya dulu bila mau mencatat ulang.');
-      db.prepare('UPDATE so_records SET counted = ?, system_stock = ?, diff = ?, username = ? WHERE id = ?')
-        .run(counted, item.stock, diff, req.account.username, dup.id);
-      const rec = soRecordById(dup.id);
-      return ok(res, { record: soRow(rec), item: itemRow(item), updated: true });
+      return fail(res, 400, '⚠️ Barang ini sudah ada di SO ini (jumlah SO ' + dup.counted + '). Tidak dicatat lagi supaya tidak dobel — pakai tombol Ubah di catatannya bila jumlahnya mau diganti.');
     }
   }
   const r = db.prepare(`INSERT INTO so_records (item_id, date, counted, system_stock, diff, username, adjusted, note, session_id, created_at)

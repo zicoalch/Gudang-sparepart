@@ -70,11 +70,13 @@ async function waitUp() {
     check('sesi 2 tetap terbuka', open.length === 1 && open[0].id === s2.id);
     r = await jar.j('/api/so', { itemId: id1, counted: 10, date: today, session_id: s2.id });
     check('sesi 2 masih bisa dicatat', r.status === 200, JSON.stringify(r.json));
-    // barang sama dicatat lagi di sesi yang sama = perbarui, bukan dobel
+    // barang sama dicatat lagi di sesi yang sama = ditolak + warning,
+    // jumlah lama tidak berubah, tidak ada baris dobel
     r = await jar.j('/api/so', { itemId: id2, counted: 18, date: today, session_id: s2.id });
-    check('catat ulang barang sama -> updated', r.status === 200 && r.json.updated === true && r.json.record.counted === 18, JSON.stringify(r.json));
+    check('catat ulang barang sama -> ditolak 400 + warning', r.status === 400 && /sudah ada di SO ini/.test(r.json.error || ''), JSON.stringify(r.json));
     const rec2b = (await jar.req('/api/so?session_id=' + s2.id)).json.records;
-    check('tidak ada baris dobel', rec2b.filter((x) => x.item_id === id2).length === 1 && rec2b.length === 2,
+    check('tidak dobel, jumlah lama tetap', rec2b.filter((x) => x.item_id === id2).length === 1
+      && rec2b.find((x) => x.item_id === id2).counted === 20 && rec2b.length === 2,
       JSON.stringify(rec2b.map((x) => [x.item_id, x.counted])));
     // sesi ketiga juga bisa
     const s3 = (await jar.j('/api/so/sessions', { title: 'SO RAK C', date: today })).json.session;
