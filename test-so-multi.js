@@ -68,12 +68,14 @@ async function waitUp() {
     list = (await jar.req('/api/so/sessions?date=' + today)).json.sessions;
     const open = list.filter((s) => s.status === 'open');
     check('sesi 2 tetap terbuka', open.length === 1 && open[0].id === s2.id);
-    r = await jar.j('/api/so', { itemId: id1, counted: 10, date: today, session_id: s2.id });
+    const it3 = (await jar.j('/api/items', { name: 'BEARING TEST C', fd_code: 'FD-C1', stock: 5, unit: 'PCS' })).json;
+    const id3 = (it3.item || it3).id;
+    r = await jar.j('/api/so', { itemId: id3, counted: 5, date: today, session_id: s2.id });
     check('sesi 2 masih bisa dicatat', r.status === 200, JSON.stringify(r.json));
     // barang sama dicatat lagi di sesi yang sama = ditolak + warning,
     // jumlah lama tidak berubah, tidak ada baris dobel
     r = await jar.j('/api/so', { itemId: id2, counted: 18, date: today, session_id: s2.id });
-    check('catat ulang barang sama -> ditolak 400 + warning', r.status === 400 && /sudah ada di SO ini/.test(r.json.error || ''), JSON.stringify(r.json));
+    check('catat ulang barang sama -> ditolak 400 + warning', r.status === 400 && /sudah diinput di SO ini/.test(r.json.error || ''), JSON.stringify(r.json));
     const rec2b = (await jar.req('/api/so?session_id=' + s2.id)).json.records;
     check('tidak dobel, jumlah lama tetap', rec2b.filter((x) => x.item_id === id2).length === 1
       && rec2b.find((x) => x.item_id === id2).counted === 20 && rec2b.length === 2,
@@ -82,6 +84,13 @@ async function waitUp() {
     const s3 = (await jar.j('/api/so/sessions', { title: 'SO RAK C', date: today })).json.session;
     list = (await jar.req('/api/so/sessions?date=' + today)).json.sessions;
     check('sesi ketiga terbuka bareng sesi 2', list.filter((s) => s.status === 'open').length === 2 && !!s3);
+    // barang sama, tanggal sama, sesi BEDA -> tetap ditolak + warning
+    // (id2 sudah diinput hari ini di sesi 2)
+    r = await jar.j('/api/so', { itemId: id2, counted: 5, date: today, session_id: s3.id });
+    check('barang sama beda sesi tanggal sama -> ditolak + warning sesi asal',
+      r.status === 400 && /sudah diinput di SO tanggal ini \(sesi "SO RAK B"\)/.test(r.json.error || ''), JSON.stringify(r.json));
+    const rec3 = (await jar.req('/api/so?session_id=' + s3.id)).json.records;
+    check('sesi 3 tetap kosong', rec3.length === 0);
   } finally {
     server.kill();
   }

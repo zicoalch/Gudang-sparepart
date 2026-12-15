@@ -2468,13 +2468,19 @@ app.post('/api/so', requireAuth, requireAdmin, (req, res) => {
     sessionId = sid;
     note = sess.title;
   }
-  // Barang yang sama dicatat lagi di sesi yang sama: DITOLAK dengan
-  // peringatan (permintaan user 15 Des 2026) — jumlah lama tidak diubah,
-  // tidak jadi baris dobel. Mau mengubah jumlah: tombol Ubah di catatannya.
+  // Barang yang sama sudah diinput pada tanggal SO yang sama — sesi mana
+  // pun: DITOLAK dengan peringatan (permintaan user 15 Des 2026, SO
+  // tahunan 2 sesi satu tanggal) — jumlah lama tidak diubah, tidak jadi
+  // dobel antar-sesi. Mau mengubah jumlah: tombol Ubah di catatannya.
   if (sessionId !== null) {
-    const dup = db.prepare('SELECT * FROM so_records WHERE session_id = ? AND item_id = ? ORDER BY id ASC LIMIT 1').get(sessionId, item.id);
+    const dup = db.prepare(`SELECT r.*, s.title AS session_title FROM so_records r
+      LEFT JOIN so_sessions s ON s.id = r.session_id
+      WHERE r.date = ? AND r.item_id = ? ORDER BY r.id ASC LIMIT 1`).get(date, item.id);
     if (dup) {
-      return fail(res, 400, '⚠️ Barang ini sudah ada di SO ini (jumlah SO ' + dup.counted + '). Tidak dicatat lagi supaya tidak dobel — pakai tombol Ubah di catatannya bila jumlahnya mau diganti.');
+      const where = dup.session_id === sessionId
+        ? 'di SO ini'
+        : 'di SO tanggal ini' + (dup.session_title ? ' (sesi "' + dup.session_title + '")' : '');
+      return fail(res, 400, '⚠️ Barang ini sudah diinput ' + where + ' (jumlah SO ' + dup.counted + '). Tidak dicatat lagi supaya tidak dobel — pakai tombol Ubah di catatannya bila jumlahnya mau diganti.');
     }
   }
   const r = db.prepare(`INSERT INTO so_records (item_id, date, counted, system_stock, diff, username, adjusted, note, session_id, created_at)
