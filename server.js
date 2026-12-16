@@ -1560,6 +1560,7 @@ function itemRow(r) {
 app.get('/api/items', requireAuth, (req, res) => {
   const q = cleanStr(req.query.search || '');
   const filter = req.query.filter || 'all'; // all | low | out | incomplete
+  const rack = cleanStr(req.query.rack || ''); // menu per rak (permintaan user 16 Des 2026)
   const page = Math.max(1, parseInt(req.query.page || '1', 10));
   const perPage = Math.min(100, Math.max(10, parseInt(req.query.perPage || '50', 10)));
   const where = [];
@@ -1578,10 +1579,13 @@ app.get('/api/items', requireAuth, (req, res) => {
   if (filter === 'low') where.push('stock > 0 AND stock <= ' + LOW_STOCK);
   if (filter === 'out') where.push('stock <= 0');
   if (filter === 'incomplete') where.push(INCOMPLETE_SQL);
+  if (rack) { where.push("COALESCE(NULLIF(TRIM(rack), ''), '-') = ?"); params.push(rack); }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const total = db.prepare('SELECT COUNT(*) c FROM items ' + w).get(...params).c;
-  const rows = db.prepare(`SELECT *, (SELECT COUNT(*) FROM item_photos p WHERE p.item_id = items.id) AS photo_count FROM items ${w} ORDER BY name ASC LIMIT ? OFFSET ?`).all(...params, perPage, (page - 1) * perPage);
-  ok(res, { items: rows.map(itemRow), total, incomplete, page, perPage, pages: Math.max(1, Math.ceil(total / perPage)) });
+  const order = rack ? 'shelf ASC, name ASC' : 'name ASC';
+  const rows = db.prepare(`SELECT *, (SELECT COUNT(*) FROM item_photos p WHERE p.item_id = items.id) AS photo_count FROM items ${w} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, perPage, (page - 1) * perPage);
+  const racks = db.prepare(`SELECT COALESCE(NULLIF(TRIM(rack), ''), '-') AS rack, COUNT(*) c FROM items GROUP BY rack ORDER BY rack`).all();
+  ok(res, { items: rows.map(itemRow), total, incomplete, racks, page, perPage, pages: Math.max(1, Math.ceil(total / perPage)) });
 });
 
 app.get('/api/items/lookup', requireAuth, (req, res) => {

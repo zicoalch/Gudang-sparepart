@@ -4,7 +4,7 @@ const $$ = (s) => document.querySelectorAll(s);
 let ME = null;            // {username, role}
 let IS_ADMIN = false;
 let currentView = 'dashboard';
-let invSearch = '', invFilter = 'all';
+let invSearch = '', invFilter = 'all', invRack = '';
 let importJobId = null, importSheet = null;
 let takeItem = null;
 let soItem = null;
@@ -380,6 +380,7 @@ $('#btn-inv-incomplete').addEventListener('click', () => {
   loadInventory();
 });
 $('#inv-filter').addEventListener('change', (e) => { invFilter = e.target.value; syncIncompleteChip(); loadInventory(); });
+$('#inv-rack').addEventListener('change', (e) => { invRack = e.target.value; loadInventory(); });
 
 function invRowHtml(it) {
   const thumb = it.hasPhoto
@@ -403,8 +404,15 @@ const invInfinite = createInfiniteList({
   emptyText: 'Tidak ada barang yang cocok.',
   endText: 'Semua barang sudah ditampilkan.',
   fetchPage: async (page) => {
-    const r = await api('/api/items?search=' + encodeURIComponent(invSearch) + '&filter=' + invFilter + '&page=' + page + '&perPage=50');
-    $('#inv-count').textContent = fmtQty(r.total) + ' barang';
+    const r = await api('/api/items?search=' + encodeURIComponent(invSearch) + '&filter=' + invFilter + '&rack=' + encodeURIComponent(invRack) + '&page=' + page + '&perPage=50');
+    $('#inv-count').textContent = fmtQty(r.total) + ' barang' + (invRack ? ' di Rak ' + invRack : '');
+    // Menu per rak: pilihan rak + hitungan barangnya, pilihan user dipertahankan.
+    if (r.racks) {
+      const sel = $('#inv-rack');
+      sel.innerHTML = '<option value="">Semua rak</option>' + r.racks.map((x) =>
+        '<option value="' + esc(x.rack) + '">Rak ' + esc(x.rack) + ' (' + fmt(x.c) + ' barang)</option>').join('');
+      sel.value = invRack;
+    }
     // Peringatan stok habis — tampil di atas daftar selama filter "Stok habis" aktif.
     const ob = $('#inv-out-alert');
     if (invFilter === 'out' && r.total > 0) {
@@ -745,7 +753,7 @@ async function fetchAllFilteredItems() {
   const all = [];
   let page = 1;
   for (;;) {
-    const r = await api('/api/items?search=' + encodeURIComponent(invSearch) + '&filter=' + invFilter + '&page=' + page + '&perPage=100');
+    const r = await api('/api/items?search=' + encodeURIComponent(invSearch) + '&filter=' + invFilter + '&rack=' + encodeURIComponent(invRack) + '&page=' + page + '&perPage=100');
     all.push(...r.items);
     if (page >= r.pages) break;
     page++;
