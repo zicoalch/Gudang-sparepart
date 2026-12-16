@@ -2838,11 +2838,24 @@ async function openScanner(target) {
   }
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+    });
   } catch (e) {
     scannerError('Kamera tidak bisa dibuka', scannerErrorForCamera(e));
     return;
   }
+  // HP yang kameranya kebuka di lensa ultrawide 0,6x (laporan user 16 Des
+  // 2026, HP teman): QR jadi kecil/jauh dan susah terbaca. Tarik zoom
+  // otomatis +-2x + fokus kontinu bila HP mendukung.
+  try {
+    const track = stream.getVideoTracks()[0];
+    const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+    const adv = {};
+    if (caps.zoom && caps.zoom.max > 1) adv.zoom = Math.min(2, caps.zoom.max);
+    if (caps.focusMode && caps.focusMode.includes('continuous')) adv.focusMode = 'continuous';
+    if (Object.keys(adv).length) await track.applyConstraints({ advanced: [adv] });
+  } catch (_) { /* zoom/fokus opsional — scan tetap jalan tanpa ini */ }
   scanStream = stream;
   const useBarcodeDetector = ('BarcodeDetector' in window);
   const useZxing = !useBarcodeDetector && window.ZXingBrowser && window.ZXingBrowser.BrowserMultiFormatReader;
