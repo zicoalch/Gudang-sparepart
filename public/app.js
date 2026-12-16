@@ -2439,8 +2439,64 @@ function bindSoAdjust(box, reloadFn) {
     } catch (err) { toast(err.message); }
   }));
 }
+// Progres + daftar barang yang belum di-SO tanggal ini (semua sesi).
+let soPendingPage = 1;
+let soPendingItems = [];
+let soPendingTimer = null;
+async function loadSoPending(reset) {
+  if (reset) { soPendingPage = 1; soPendingItems = []; }
+  const date = $('#so-date').value || localDate();
+  const q = $('#so-pending-search').value.trim();
+  const rack = $('#so-pending-rack').value;
+  try {
+    const r = await api('/api/so/pending?date=' + encodeURIComponent(date)
+      + '&search=' + encodeURIComponent(q) + '&rack=' + encodeURIComponent(rack)
+      + '&page=' + soPendingPage + '&perPage=50');
+    const pct = r.totalItems ? Math.round((r.doneCount / r.totalItems) * 100) : 0;
+    $('#so-pending-meta').textContent = 'Sudah di-SO ' + fmt(r.doneCount) + ' dari ' + fmt(r.totalItems)
+      + ' barang (' + pct + '%) • belum ' + fmt(r.pendingCount) + ' barang — dihitung semua sesi tanggal ini.';
+    const sel = $('#so-pending-rack');
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">Semua rak</option>' + r.racks.map((x) =>
+      '<option value="' + esc(x.rack) + '">Rak ' + esc(x.rack) + ' (' + fmt(x.c) + ' belum)</option>').join('');
+    sel.value = cur;
+    soPendingItems = soPendingItems.concat(r.items);
+    const box = $('#so-pending-list');
+    if (!soPendingItems.length) {
+      box.innerHTML = '<p class="muted">🎉 Semua barang sudah di-SO tanggal ini.</p>';
+    } else {
+      box.innerHTML = soPendingItems.map((it) => '<button type="button" class="row" data-so-pending="' + it.id + '">'
+        + '<span class="r-stock">' + fmtQty(it.stock) + ' <small>' + esc(it.unit) + '</small></span>'
+        + '<span class="r-name">' + esc(it.name) + '</span>'
+        + '<div class="r-sub">' + esc(it.fd_code || it.barcode || '') + ' • Rak ' + esc(it.rack || '-') + ' • Shaf ' + esc(it.shelf || '-') + ' • Box ' + esc(it.jolly_box || '-') + '</div></button>').join('');
+      box.querySelectorAll('[data-so-pending]').forEach((b) => b.addEventListener('click', () => {
+        const it = soPendingItems.find((x) => x.id === +b.dataset.soPending);
+        if (!it) return;
+        $('#so-code').value = it.fd_code || it.name;
+        selectSoItem(it);
+        window.scrollTo(0, 0);
+      }));
+    }
+    $('#btn-so-pending-more').classList.toggle('hidden', soPendingItems.length >= r.filtered);
+  } catch (e) {
+    $('#so-pending-meta').textContent = e.message;
+  }
+}
+$('#btn-so-pending').addEventListener('click', () => {
+  const wrap = $('#so-pending-wrap');
+  const open = wrap.classList.toggle('hidden') === false;
+  $('#btn-so-pending').textContent = open ? '📋 Sembunyikan yang belum di-SO' : '📋 Lihat yang belum di-SO';
+  if (open) loadSoPending(true);
+});
+$('#so-pending-search').addEventListener('input', () => {
+  clearTimeout(soPendingTimer);
+  soPendingTimer = setTimeout(() => loadSoPending(true), 300);
+});
+$('#so-pending-rack').addEventListener('change', () => loadSoPending(true));
+$('#btn-so-pending-more').addEventListener('click', () => { soPendingPage++; loadSoPending(false); });
 async function loadSoCurrent() {
   if (!soSession) return;
+  loadSoPending(true);
   const box = $('#so-current-list');
   box.innerHTML = '<p class="muted">Memuat…</p>';
   try {

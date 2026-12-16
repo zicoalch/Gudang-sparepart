@@ -635,6 +635,22 @@
             <p id="so-error" class="error hidden"></p>
           </div>
           <div class="card">
+            <h3>Progres SO tanggal ini</h3>
+            <p class="muted small" id="so-pending-meta">Memuat…</p>
+            <button type="button" class="btn btn-block" id="btn-so-pending">📋 Lihat yang belum di-SO</button>
+            <div id="so-pending-wrap" class="hidden">
+              <label>Cari nama / Kode FD
+                <input id="so-pending-search" placeholder="Ketik nama atau kode…" autocomplete="off">
+              </label>
+              <label>Rak
+                <select id="so-pending-rack"><option value="">Semua rak</option></select>
+              </label>
+              <p class="muted small">Ketuk barang untuk langsung mengisi form SO di atas.</p>
+              <div id="so-pending-list" class="list"></div>
+              <button type="button" class="btn btn-block hidden" id="btn-so-pending-more">Muat lebih</button>
+            </div>
+          </div>
+          <div class="card">
             <h3>Item dalam SO ini</h3>
             <div id="so-current-list" class="list"></div>
           </div>

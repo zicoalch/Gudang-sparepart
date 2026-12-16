@@ -2303,6 +2303,44 @@ app.get('/api/so', requireAuth, requireAdmin, (req, res) => {
   ok(res, { date, records: rows.map(soRow) });
 });
 
+// barang yang BELUM di-SO pada tanggal itu (sesi mana pun) + progresnya.
+// Permintaan user 16 Des 2026: biar tahu mana yang belum di-SO saat SO
+// tahunan berjalan 2 sesi satu tanggal.
+app.get('/api/so/pending', requireAuth, requireAdmin, (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : todayLocal();
+  const q = cleanStr(req.query.search || '');
+  const rack = cleanStr(req.query.rack || '');
+  const page = Math.max(1, parseInt(req.query.page || '1', 10));
+  const perPage = Math.min(100, Math.max(10, parseInt(req.query.perPage || '50', 10)));
+  const totalItems = db.prepare('SELECT COUNT(*) c FROM items').get().c;
+  const doneCount = db.prepare('SELECT COUNT(DISTINCT item_id) c FROM so_records WHERE date = ?').get(date).c;
+  const notDone = 'NOT EXISTS (SELECT 1 FROM so_records r WHERE r.date = ? AND r.item_id = i.id)';
+  const racks = db.prepare(`SELECT COALESCE(NULLIF(TRIM(i.rack), ''), '-') AS rack, COUNT(*) c
+    FROM items i WHERE ${notDone} GROUP BY rack ORDER BY rack`).all(date);
+  let where = notDone;
+  const params = [date];
+  if (rack) { where += " AND COALESCE(NULLIF(TRIM(i.rack), ''), '-') = ?"; params.push(rack); }
+  if (q) {
+    where += ' AND (i.name LIKE ? OR i.fd_code LIKE ? OR i.barcode LIKE ?)';
+    const like = '%' + q + '%';
+    params.push(like, like, like);
+  }
+  const filtered = db.prepare(`SELECT COUNT(*) c FROM items i WHERE ${where}`).get(...params).c;
+  const rows = db.prepare(`SELECT i.id, i.name, i.fd_code, i.barcode, i.stock, i.unit, i.rack, i.shelf, i.jolly_box
+    FROM items i WHERE ${where}
+    ORDER BY COALESCE(NULLIF(TRIM(i.rack), ''), '-'), i.shelf, i.name
+    LIMIT ? OFFSET ?`).all(...params, perPage, (page - 1) * perPage);
+  ok(res, {
+    date, totalItems, doneCount, pendingCount: totalItems - doneCount,
+    racks, filtered, page, perPage,
+    items: rows.map((r) => ({
+      id: r.id, name: r.name, fd_code: r.fd_code || '', barcode: r.barcode || '',
+      stock: r.stock, unit: r.unit || 'PCS', rack: r.rack || '', shelf: r.shelf || '',
+      jolly_box: r.jolly_box || '',
+    })),
+  });
+});
+
 // daftar sesi SO pada satu tanggal, lengkap dengan jumlah barang per sesi
 app.get('/api/so/sessions', requireAuth, requireAdmin, (req, res) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : todayLocal();
