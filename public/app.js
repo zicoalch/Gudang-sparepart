@@ -2317,7 +2317,22 @@ function renderSoOpenList() {
   }));
 }
 function selectSoSession(sess) {
+  // Sesi yang sama dipilih ulang (mis. loadSoSession selesai SETELAH hasil
+  // scan tampil): jangan bersihkan kolom kode/pilihan barang — itu yang
+  // membuat hasil scan kadang hilang dan harus scan ulang sampai 3x.
+  const sameSession = (!soSession && !sess)
+    || (soSession && sess && soSession.id === sess.id);
   soSession = sess || null;
+  if (sameSession) {
+    $('#so-active').classList.toggle('hidden', !soSession);
+    renderSoOpenList();
+    if (soSession) {
+      $('#so-session-title').textContent = soSession.title;
+      $('#so-session-meta').textContent = fmtDateID(soSession.date) + ' • ' + soSession.item_count + ' barang • dimulai ' + timeOf(soSession.created_at) + ' WIB';
+      loadSoCurrent();
+    }
+    return;
+  }
   // ganti sesi = bersihkan pilihan barang yang sedang tampil
   soItem = null;
   lastSoQuery = '';
