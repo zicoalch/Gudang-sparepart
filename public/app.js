@@ -4,7 +4,7 @@ const $$ = (s) => document.querySelectorAll(s);
 let ME = null;            // {username, role}
 let IS_ADMIN = false;
 let currentView = 'dashboard';
-let invSearch = '', invFilter = 'all', invRack = '';
+let invSearch = '', invFilter = 'all', invRack = '', invMachine = '';
 let importJobId = null, importSheet = null;
 let takeItem = null;
 let soItem = null;
@@ -381,6 +381,7 @@ $('#btn-inv-incomplete').addEventListener('click', () => {
 });
 $('#inv-filter').addEventListener('change', (e) => { invFilter = e.target.value; syncIncompleteChip(); loadInventory(); });
 $('#inv-rack').addEventListener('change', (e) => { invRack = e.target.value; loadInventory(); });
+$('#inv-machine').addEventListener('change', (e) => { invMachine = e.target.value; loadInventory(); });
 
 function invRowHtml(it) {
   const thumb = it.hasPhoto
@@ -404,14 +405,21 @@ const invInfinite = createInfiniteList({
   emptyText: 'Tidak ada barang yang cocok.',
   endText: 'Semua barang sudah ditampilkan.',
   fetchPage: async (page) => {
-    const r = await api('/api/items?search=' + encodeURIComponent(invSearch) + '&filter=' + invFilter + '&rack=' + encodeURIComponent(invRack) + '&page=' + page + '&perPage=50');
-    $('#inv-count').textContent = fmtQty(r.total) + ' barang' + (invRack ? ' di Rak ' + invRack : '');
+    const r = await api('/api/items?search=' + encodeURIComponent(invSearch) + '&filter=' + invFilter + '&rack=' + encodeURIComponent(invRack) + '&machine=' + encodeURIComponent(invMachine) + '&page=' + page + '&perPage=50');
+    $('#inv-count').textContent = fmtQty(r.total) + ' barang' + (invRack ? ' di Rak ' + invRack : '') + (invMachine ? ' mesin ' + invMachine : '');
     // Menu per rak: pilihan rak + hitungan barangnya, pilihan user dipertahankan.
     if (r.racks) {
       const sel = $('#inv-rack');
       sel.innerHTML = '<option value="">Semua rak</option>' + r.racks.map((x) =>
         '<option value="' + esc(x.rack) + '">Rak ' + esc(x.rack) + ' (' + fmt(x.c) + ' barang)</option>').join('');
       sel.value = invRack;
+    }
+    // Menu per mesin: pilihan mesin + hitungan barangnya, pilihan user dipertahankan.
+    if (r.machines) {
+      const msel = $('#inv-machine');
+      msel.innerHTML = '<option value="">Semua mesin</option>' + r.machines.map((x) =>
+        '<option value="' + esc(x.machine) + '">Mesin ' + esc(x.machine) + ' (' + fmt(x.c) + ' barang)</option>').join('');
+      msel.value = invMachine;
     }
     // Peringatan stok habis — tampil di atas daftar selama filter "Stok habis" aktif.
     const ob = $('#inv-out-alert');
@@ -753,7 +761,7 @@ async function fetchAllFilteredItems() {
   const all = [];
   let page = 1;
   for (;;) {
-    const r = await api('/api/items?search=' + encodeURIComponent(invSearch) + '&filter=' + invFilter + '&rack=' + encodeURIComponent(invRack) + '&page=' + page + '&perPage=100');
+    const r = await api('/api/items?search=' + encodeURIComponent(invSearch) + '&filter=' + invFilter + '&rack=' + encodeURIComponent(invRack) + '&machine=' + encodeURIComponent(invMachine) + '&page=' + page + '&perPage=100');
     all.push(...r.items);
     if (page >= r.pages) break;
     page++;
