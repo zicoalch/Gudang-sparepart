@@ -68,7 +68,7 @@ async function waitUp() {
     check('ekspor SO tetap mengikuti tanggal terpilih',
       app.includes("a.href = '/api/so/export?date=' + encodeURIComponent(date)"));
     const sw = fs.readFileSync(__dirname + '/public/sw.js', 'utf8');
-    check('sw cache v60', sw.includes("const CACHE = 'gudang-sparepart-v60'"));
+    check('sw cache v61', sw.includes("const CACHE = 'gudang-sparepart-v61'"));
   } finally {
     server.kill();
   }

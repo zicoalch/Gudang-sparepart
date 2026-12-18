@@ -1,4 +1,4 @@
-// Verifikasi nomor urut daftar barang keluar + riwayat (v59, cache v60).
+// Verifikasi nomor urut daftar barang keluar + riwayat (v59, cache v61).
 // Tes statis pada shell UI: memastikan tiap daftar memakai indeks baris
 // sebagai nomor badge, dan daftar riwayat scroll lanjut nomornya antar halaman.
 // Jalankan: node test-out-numbering.js
@@ -42,7 +42,7 @@ check('simulasi riwayat halaman 2 mulai 61', page2Nums.join(',') === '61,62,63')
 // CSS badge + versi cache.
 check('css: .r-num ada', css.includes('.row .r-num {'));
 check('css: badge lingkaran/pill', css.includes('border-radius: 999px') && css.includes('min-width: 28px'));
-check('sw: cache v60', sw.includes("const CACHE = 'gudang-sparepart-v60'"));
+check('sw: cache v61', sw.includes("const CACHE = 'gudang-sparepart-v61'"));
 
 console.log(`\n${pass} PASS, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);
