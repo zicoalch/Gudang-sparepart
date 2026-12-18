@@ -2626,6 +2626,60 @@ app.get('/api/history/export', requireAuth, requireAdmin, (req, res) => {
   res.send(buf);
 });
 
+// ekspor Excel format SAP MIGO (Issue Other / GI for cost center) — Admin saja.
+// Sheet "SAP" = tabel saja siap copy-paste ke MIGO; header dokumen di sheet
+// "Info" supaya tidak mengganggu copy tabel. Hanya catatan Pengambilan
+// (note='Pengambilan') pada tanggal terpilih — koreksi SO/impor/supplier
+// bukan goods issue pemakaian, jadi tidak ikut.
+app.get('/api/history/export-sap', requireAuth, requireAdmin, (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : todayLocal();
+  const rows = db.prepare(`SELECT m.*, i.name AS item_name, i.fd_code, i.unit AS item_unit FROM moves m
+    JOIN items i ON i.id = m.item_id
+    WHERE m.kind = 'out' AND m.note = 'Pengambilan' AND m.date = ? ORDER BY m.id ASC`).all(date);
+  const aoa = [['Line', 'Nama', 'Kode FD', 'Qty in UnE', 'EUn', 'Plnt', 'SLoc', 'Order', 'Cost Center', 'G/L Account', 'Text', 'Recipient']];
+  rows.forEach((m, idx) => {
+    aoa.push([
+      idx + 1,
+      String(m.item_name || '').toUpperCase(),
+      m.fd_code || '',
+      m.qty,
+      String(m.item_unit || 'PCS').toUpperCase(),
+      'B217', 'B017', '', 'B2170', '',
+      String(m.machine || '').toUpperCase(),
+      String(m.taken_by || '').toUpperCase(),
+    ]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 6 }, { wch: 36 }, { wch: 14 }, { wch: 11 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 12 }, { wch: 13 }, { wch: 13 }, { wch: 24 }, { wch: 18 }];
+  ws['!freeze'] = { xSplit: 0, ySplit: 1 };
+  const [y, mo, d] = date.split('-');
+  const sapDate = d + '.' + mo + '.' + y;
+  const info = XLSX.utils.aoa_to_sheet([
+    ['SAP MIGO — Issue Other'],
+    [],
+    ['Transaksi', 'A07 Goods Issue'],
+    ['Referensi', 'R10 Other'],
+    ['Movement type', '201 (GI for cost center)'],
+    ['Document Date', sapDate],
+    ['Posting Date', sapDate],
+    ['Material Slip', '1 Individual Slip'],
+    ['Plnt', 'B217'],
+    ['SLoc', 'B017'],
+    ['Cost Center', 'B2170'],
+    [],
+    ['Cara pakai', 'Buka sheet SAP, blok baris data (tanpa header), copy, paste ke tabel MIGO. Kolom Nama hanya untuk cek visual — sesuaikan kolom awal paste di MIGO mulai Kode FD bila perlu.'],
+    ['Jumlah baris pengambilan', rows.length],
+  ]);
+  info['!cols'] = [{ wch: 26 }, { wch: 90 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'SAP');
+  XLSX.utils.book_append_sheet(wb, info, 'Info');
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="sap-migo-' + date + '.xlsx"');
+  res.send(buf);
+});
+
 app.get('/api/history', requireAuth, requireAdmin, (req, res) => {
   const date = req.query.date || '';
   const kind = req.query.kind === 'in' || req.query.kind === 'out' ? req.query.kind : '';

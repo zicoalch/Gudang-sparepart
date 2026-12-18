@@ -264,6 +264,16 @@ function downloadHistoryExport(date) {
 $('#btn-export-out').addEventListener('click', () => {
   downloadHistoryExport($('#dash-date').value || localDate());
 });
+function downloadSapExport(date) {
+  const a = document.createElement('a');
+  a.href = '/api/history/export-sap?date=' + encodeURIComponent(date || localDate());
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+$('#btn-export-sap').addEventListener('click', () => {
+  downloadSapExport($('#dash-date').value || localDate());
+});
 
 // ---------- infinite scroll (muat saat scroll) ----------
 // Satu pola untuk semua daftar panjang (Inventaris, Pengambilan terakhir,
@@ -2604,6 +2614,9 @@ async function loadSo() {
 $('#btn-hist-clear').addEventListener('click', () => { $('#hist-date').value = ''; loadHistory(); });
 $('#btn-export-history').addEventListener('click', () => {
   downloadHistoryExport($('#hist-date').value || '');
+});
+$('#btn-export-history-sap').addEventListener('click', () => {
+  downloadSapExport($('#hist-date').value || localDate());
 });
 $('#hist-date').addEventListener('change', loadHistory);
 let histKind = 'all';
