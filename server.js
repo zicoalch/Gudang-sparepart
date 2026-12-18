@@ -2348,8 +2348,16 @@ app.get('/api/so/pending', requireAuth, requireAdmin, (req, res) => {
   });
 });
 
-// daftar sesi SO pada satu tanggal, lengkap dengan jumlah barang per sesi
+// daftar sesi SO, lengkap dengan jumlah barang per sesi.
+// Default: satu tanggal (dipakai daftar sesi berjalan). ?all=1: SEMUA sesi
+// semua tanggal, terbaru di atas (dipakai History SO — permintaan user
+// 18 Des 2026, tidak lagi difilter per tanggal).
 app.get('/api/so/sessions', requireAuth, requireAdmin, (req, res) => {
+  if (req.query.all === '1') {
+    const rows = db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM so_records r WHERE r.session_id = s.id) AS cnt
+      FROM so_sessions s ORDER BY s.date DESC, s.created_at DESC, s.id DESC`).all();
+    return ok(res, { date: null, sessions: rows.map((s) => soSessionRow(s, s.cnt)) });
+  }
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : todayLocal();
   const rows = db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM so_records r WHERE r.session_id = s.id) AS cnt
     FROM so_sessions s WHERE s.date = ? ORDER BY CASE WHEN s.status = 'open' THEN 0 ELSE 1 END, s.created_at DESC, s.id DESC`).all(date);

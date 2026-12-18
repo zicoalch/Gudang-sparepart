@@ -2312,7 +2312,8 @@ $('#btn-save-so').addEventListener('click', async () => {
   } catch (e) { toast(e.message); }
   btn.disabled = false;
 });
-$('#so-date').addEventListener('change', () => { loadSoSession(); if (soTab === 'notes') loadSo(); });
+// Tanggal SO dipakai buat sesi/progres/ekspor; History SO tampil semua sesi, tidak ikut tanggal.
+$('#so-date').addEventListener('change', () => { loadSoSession(); });
 let soTab = 'form';
 let soSession = null;
 function setSoTab(tab) {
@@ -2552,14 +2553,14 @@ $('#btn-export-so').addEventListener('click', () => {
   a.remove();
 });
 async function loadSo() {
-  const date = $('#so-date').value || localDate();
-  $('#so-date-label').textContent = fmtDateID(date);
+  // History SO: semua sesi selesai dari semua tanggal, terbaru di atas.
+  $('#so-date-label').textContent = 'semua sesi';
   const box = $('#so-list');
   box.innerHTML = '<p class="muted">Memuat…</p>';
   try {
-    const r = await api('/api/so/sessions?date=' + date);
+    const r = await api('/api/so/sessions?all=1');
     const closed = r.sessions.filter((s) => s.status === 'closed');
-    if (!closed.length) { box.innerHTML = '<p class="muted">Belum ada history SO pada tanggal ini.</p>'; return; }
+    if (!closed.length) { box.innerHTML = '<p class="muted">Belum ada history SO.</p>'; return; }
     box.innerHTML = closed.map((s) => '<div class="row" data-so-session="' + s.id + '">'
       + '<span class="r-stock">' + fmt(s.item_count) + ' <small>barang</small></span>'
       + '<span class="r-name">' + esc(s.title) + '</span>'
