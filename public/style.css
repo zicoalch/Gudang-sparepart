@@ -153,6 +153,8 @@ button.tool-chip.selected { outline: 2px solid var(--accent); background: var(--
 .row.selected { outline: 2px solid var(--accent); background: var(--accent-soft); }
 .row[data-loan-detail], .row[data-supplier-detail] { cursor: pointer; }
 .row .r-name { font-weight: 700; }
+/* Nomor urut daftar barang keluar/riwayat (v59) */
+.row .r-num { float: left; display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 6px; margin-right: 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent); font-weight: 800; font-size: 14px; line-height: 1; }
 .row .r-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
 .row .r-stock { float: right; font-weight: 800; font-size: 18px; }
 .row .r-stock.low { color: var(--danger); }

@@ -243,8 +243,9 @@ async function loadOutHistory() {
     $('#out-total').textContent = fmtQty(r.total);
     const list = $('#out-list');
     if (!r.rows.length) { list.innerHTML = '<p class="muted">Belum ada sparepart keluar pada tanggal ini.</p>'; return; }
-    list.innerHTML = r.rows.map((m) => `
+    list.innerHTML = r.rows.map((m, i) => `
       <button class="row" data-item="${m.item_id}">
+        <span class="r-num">${i + 1}</span>
         <span class="r-stock">−${fmtQty(m.qty)}</span>
         <span class="r-name">${esc(m.item_name)}</span>
         <div class="r-sub">${esc(m.fd_code || '')} • ${esc(m.machine || '-')} • ${esc(m.taken_by || '-')} • ${timeOf(m.created_at)} WIB</div>
@@ -321,7 +322,7 @@ function createInfiniteList(cfg) {
         setStatus('');
         return;
       }
-      cfg.render(r.rows);
+      cfg.render(r.rows, (page - 1) * (cfg.perPage || r.rows.length));
       if (page >= r.pages) { st.hasMore = false; setStatus(cfg.endText); }
       else setStatus('');
       setupObserver();
@@ -2645,9 +2646,10 @@ const histInfinite = createInfiniteList({
     const r = await api('/api/history?page=' + page + '&perPage=60' + (histKind !== 'all' ? '&kind=' + histKind : ''));
     return { rows: r.rows, pages: r.pages };
   },
-  render: (rows) => {
-    appendRows(ensureHistList(), rows.map((m) => `
+  render: (rows, start = 0) => {
+    appendRows(ensureHistList(), rows.map((m, i) => `
       <button class="row" data-item="${m.item_id}">
+        <span class="r-num">${start + i + 1}</span>
         <span class="r-stock">${m.kind === 'in' ? '+' : '−'}${fmtQty(m.qty)}</span>
         <span class="r-name">${esc(m.item_name)}</span>
         <div class="r-sub">${esc(m.note || (m.kind === 'in' ? 'Stok masuk' : 'Pengambilan'))} • ${esc(m.machine || '')} ${esc(m.taken_by || '')} • ${fmtDateID(m.date)}${moveTime(m)} • Sisa ${fmtQty(m.balance)}</div>
@@ -2667,8 +2669,9 @@ async function loadHistory() {
       const r = await api('/api/history?date=' + date + (histKind !== 'all' ? '&kind=' + histKind : ''));
       if (!r.rows.length) { box.innerHTML = '<p class="muted">Tidak ada pergerakan pada ' + fmtDateID(date) + '.</p>'; return; }
       let html = '<p>Total masuk: <b>' + fmtQty(r.totalMasuk) + '</b> • Total keluar: <b>' + fmtQty(r.totalKeluar) + '</b></p>';
-      html += '<div class="list">' + r.rows.map((x) => `
+      html += '<div class="list">' + r.rows.map((x, i) => `
         <button class="row" data-item="${x.item_id}">
+          <span class="r-num">${i + 1}</span>
           <span class="r-stock">${fmtQty(x.stok_akhir)}</span>
           <span class="r-name">${esc(x.item_name)}</span>
           <div class="r-sub">Masuk ${fmtQty(x.masuk)} • Keluar ${fmtQty(x.keluar)} • Stok akhir hari ${fmtQty(x.stok_akhir)}</div>
