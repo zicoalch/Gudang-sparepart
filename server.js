@@ -2643,7 +2643,7 @@ app.get('/api/history/export-sap', requireAuth, requireAdmin, (req, res) => {
       String(m.item_name || '').toUpperCase(),
       m.fd_code || '',
       m.qty,
-      String(m.item_unit || 'PCS').toUpperCase(),
+      '', // EUn dikosongkan atas permintaan zico (18 Des 2026)
       'B217', 'B017', '', 'B2170', '',
       String(m.machine || '').toUpperCase(),
       String(m.taken_by || '').toUpperCase(),

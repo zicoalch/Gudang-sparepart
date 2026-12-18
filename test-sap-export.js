@@ -90,11 +90,11 @@ async function waitUp() {
     check('header persis format SAP dua kolom Nama|Kode FD',
       JSON.stringify(rows[0]) === JSON.stringify(['Line', 'Nama', 'Kode FD', 'Qty in UnE', 'EUn', 'Plnt', 'SLoc', 'Order', 'Cost Center', 'G/L Account', 'Text', 'Recipient']),
       JSON.stringify(rows[0]));
-    check('baris 1 nilai benar (B217/B017/B2170, Order & G/L kosong)',
-      JSON.stringify(rows[1]) === JSON.stringify([1, 'SEPATU SAFETY', 'FD014184', 1, 'PCS', 'B217', 'B017', '', 'B2170', '', 'PERLENGKAPAN KERJA', 'DIDIK']),
+    check('baris 1 nilai benar (EUn kosong, B217/B017/B2170, Order & G/L kosong)',
+      JSON.stringify(rows[1]) === JSON.stringify([1, 'SEPATU SAFETY', 'FD014184', 1, '', 'B217', 'B017', '', 'B2170', '', 'PERLENGKAPAN KERJA', 'DIDIK']),
       JSON.stringify(rows[1]));
-    check('baris 2 qty + satuan PSG benar',
-      JSON.stringify(rows[2]) === JSON.stringify([2, 'SARUNG TANGAN', 'FD014185', 2, 'PSG', 'B217', 'B017', '', 'B2170', '', 'PERLENGKAPAN KERJA', 'DIDIK']),
+    check('baris 2 qty benar, EUn tetap kosong (bukan satuan PSG)',
+      JSON.stringify(rows[2]) === JSON.stringify([2, 'SARUNG TANGAN', 'FD014185', 2, '', 'B217', 'B017', '', 'B2170', '', 'PERLENGKAPAN KERJA', 'DIDIK']),
       JSON.stringify(rows[2]));
     check('hanya 2 baris data', rows.length === 3, 'rows=' + rows.length);
 
