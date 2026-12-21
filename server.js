@@ -2556,27 +2556,10 @@ app.get('/api/so/export', requireAuth, requireAdmin, (req, res) => {
   res.send(buf);
 });
 
-// sesuaikan stok sistem ke jumlah SO — Admin saja; sekali saja per catatan
+// Menu Sesuaikan stok dihapus (permintaan zico 21 Des 2026 — salah pencet
+// mengubah stok MASKER KAIN). SO hanya mencatat, tidak mengubah stok.
 app.post('/api/so/:id/adjust', requireAuth, requireAdmin, (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  const r = withTx(() => {
-    const rec = db.prepare('SELECT * FROM so_records WHERE id = ?').get(id);
-    if (!rec) return { error: 'History SO tidak ditemukan.', status: 404 };
-    if (rec.diff === 0) return { error: 'Jumlah SO sudah sesuai dengan stok sistem, tidak perlu disesuaikan.', status: 400 };
-    if (rec.adjusted === 1) return { error: 'Stok sudah pernah disesuaikan dari catatan SO ini.', status: 400 };
-    const item = db.prepare('SELECT * FROM items WHERE id = ?').get(rec.item_id);
-    if (!item) return { error: 'Barang tidak ditemukan.', status: 404 };
-    db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(rec.counted, nowIso(), item.id);
-    const kind = rec.diff > 0 ? 'in' : 'out';
-    // Koreksi tercatat pada tanggal catatan SO-nya, bukan hari ini — supaya
-    // kartu stok menampilkan "Opname (SO)" di hari yang sama dengan SO-nya.
-    db.prepare(`INSERT INTO moves (item_id, date, kind, qty, balance, machine, taken_by, note, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(item.id, rec.date, kind, Math.abs(rec.diff), rec.counted, '', '', 'Opname (SO)', nowIso());
-    db.prepare('UPDATE so_records SET adjusted = 1 WHERE id = ?').run(id);
-    return { balance: rec.counted, name: item.name };
-  });
-  if (r.error) return fail(res, r.status || 400, r.error);
-  ok(res, { balance: r.balance, name: r.name });
+  return fail(res, 403, 'Menu Sesuaikan stok sudah dihapus. SO hanya mencatat jumlah.');
 });
 
 // ---------- history ----------

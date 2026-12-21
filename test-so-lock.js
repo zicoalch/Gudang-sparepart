@@ -60,6 +60,8 @@ async function waitUp() {
     const list3 = await jar.req('/api/so?session_id=' + sid);
     const rec3 = (list3.json.records || [])[0];
     check('stok masuk 4 tidak mengubah history SO', !!rec3 && rec3.counted === 2 && rec3.system_stock === 5, JSON.stringify(rec3));
+    const adj = await jar.j('/api/so/' + rec3.id + '/adjust', {});
+    check('Sesuaikan stok ditolak 403', adj.status === 403, adj.status + ' ' + JSON.stringify(adj.json));
     const delSess = await jar.j('/api/so/sessions/' + sid + '/delete', {});
     check('hapus sesi SO tetap bisa (menu Hapus)', delSess.status === 200, delSess.status + ' ' + JSON.stringify(delSess.json));
   } finally {

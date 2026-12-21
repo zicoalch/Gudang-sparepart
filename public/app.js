@@ -2421,8 +2421,7 @@ function soRecordRow(rec) {
   const badge = rec.status === 'Sesuai'
     ? '<span class="badge green">✅ Sesuai</span>'
     : '<span class="badge red">⚠️ Selisih</span>';
-  const adjustBtn = (rec.diff !== 0 && !rec.adjusted && IS_ADMIN)
-    ? ' <button class="btn btn-small" data-adjust="' + rec.id + '" data-name="' + esc(rec.item_name) + '" data-counted="' + rec.counted + '">Sesuaikan stok</button>' : '';
+  const adjustBtn = ''; // menu Sesuaikan stok dihapus (21 Des 2026)
   const adjustedTag = rec.adjusted ? ' <span class="muted small">• Sudah disesuaikan</span>' : '';
   // Jumlah SO terkunci: tidak ada tombol Ubah; Hapus tetap ada.
   const editBtn = ' <span class="muted small">🔒 Terkunci</span>';
