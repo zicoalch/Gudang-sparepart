@@ -57,6 +57,11 @@ async function waitUp() {
     const list2 = await jar.req('/api/so?session_id=' + sid);
     const rec2 = (list2.json.records || [])[0];
     check('jumlah SO tetap 2 sesudah percobaan ubah/hapus', !!rec2 && rec2.counted === 2);
+    // stok masuk 4 sesudah SO: history SO tetap jumlah & stok sistem saat SO
+    await jar.j('/api/items/' + itemId + '/adjust', { qty: 4, kind: 'in', note: 'Stok masuk' });
+    const list3 = await jar.req('/api/so?session_id=' + sid);
+    const rec3 = (list3.json.records || [])[0];
+    check('stok masuk 4 tidak mengubah history SO', !!rec3 && rec3.counted === 2 && rec3.system_stock === 5, JSON.stringify(rec3));
   } finally {
     server.kill();
   }
