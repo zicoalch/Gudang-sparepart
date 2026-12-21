@@ -3569,6 +3569,25 @@ app.post('/api/admin/reset-once', requireAuth, requireAdmin, (req, res) => {
   ok(res, { deleted });
 });
 
+// Perbaikan sekali pakai (21 Des 2026): kembalikan stok MASKER KAIN
+// (FD004090) dari 100 ke 1.550 sesudah salah pencet Sesuaikan stok.
+// Hanya jalan bila stok sekarang persis 100 dan ada move Opname (SO)
+// keluar 1.450 tanggal 21/12/2026; move itu dihapus, stok jadi 1.550.
+app.post('/api/admin/fix-masker-kain', requireAuth, requireAdmin, (req, res) => {
+  const r = withTx(() => {
+    const item = db.prepare("SELECT * FROM items WHERE fd_code = 'FD004090'").get();
+    if (!item) return { error: 'MASKER KAIN (FD004090) tidak ditemukan.', status: 404 };
+    if (item.stock !== 100) return { error: 'Stok MASKER KAIN sekarang ' + item.stock + ', bukan 100. Tidak diubah.', status: 400 };
+    const mv = db.prepare("SELECT * FROM moves WHERE item_id = ? AND note = 'Opname (SO)' AND kind = 'out' AND qty = 1450 AND date = '2026-12-21' ORDER BY id DESC LIMIT 1").get(item.id);
+    if (!mv) return { error: 'Catatan Opname keluar 1.450 tanggal 21/12/2026 tidak ditemukan. Tidak diubah.', status: 400 };
+    db.prepare('DELETE FROM moves WHERE id = ?').run(mv.id);
+    db.prepare('UPDATE items SET stock = 1550, updated_at = ? WHERE id = ?').run(nowIso(), item.id);
+    return { balance: 1550, name: item.name };
+  });
+  if (r.error) return fail(res, r.status || 400, r.error);
+  ok(res, { balance: r.balance, name: r.name });
+});
+
 // ---------- file statis + PWA ----------
 app.use(express.static(path.join(__dirname, 'public')));
 app.use((req, res) => {

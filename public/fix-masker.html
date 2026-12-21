@@ -1,0 +1,16 @@
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perbaiki stok MASKER KAIN</title></head>
+<body style="font-family:sans-serif;padding:24px;max-width:480px;margin:auto">
+<h2>Kembalikan stok MASKER KAIN ke 1.550</h2>
+<p>Stok sekarang 100 karena salah pencet Sesuaikan stok. Tombol ini menghapus catatan Opname keluar 1.450 tanggal 21/12/2026 dan mengembalikan stok jadi 1.550. Harus login Admin dulu di aplikasi.</p>
+<button id="b" style="font-size:18px;padding:14px 22px">Kembalikan ke 1.550</button>
+<p id="m"></p>
+<script>
+document.getElementById('b').onclick=async()=>{
+  const m=document.getElementById('m');m.textContent='Memproses…';
+  try{
+    const r=await fetch('/api/admin/fix-masker-kain',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const j=await r.json();
+    m.textContent=r.ok?('Berhasil. Stok '+j.name+' sekarang '+j.balance+'.'):('Gagal: '+(j.error||r.status));
+  }catch(e){m.textContent='Gagal: '+e.message;}
+};
+</script></body></html>
