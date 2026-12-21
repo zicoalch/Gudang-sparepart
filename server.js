@@ -2405,45 +2405,19 @@ app.post('/api/so/sessions/:id/rename', requireAuth, requireAdmin, (req, res) =>
   ok(res, { session: soSessionRow(done, cnt) });
 });
 
-// hapus satu sesi SO beserta semua barang di dalamnya; stok yang sudah
-// disesuaikan dari catatan SO tetap (tidak dikembalikan)
+// Sesi SO terkunci (permintaan zico 21 Des 2026): jumlah part yang sudah
+// di-SO tidak boleh berubah — sesi tidak bisa dihapus.
 app.post('/api/so/sessions/:id/delete', requireAuth, requireAdmin, (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  const sess = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(id);
-  if (!sess) return fail(res, 404, 'Sesi SO tidak ditemukan.');
-  const n = withTx(() => {
-    const c = db.prepare('SELECT COUNT(*) c FROM so_records WHERE session_id = ?').get(id).c;
-    db.prepare('DELETE FROM so_records WHERE session_id = ?').run(id);
-    db.prepare('DELETE FROM so_sessions WHERE id = ?').run(id);
-    return c;
-  });
-  ok(res, { deleted: n });
+  return fail(res, 403, 'Sesi SO terkunci, tidak bisa dihapus.');
 });
 
-// ubah jumlah SO satu catatan — selisih dihitung ulang; catatan yang sudah
-// disesuaikan stoknya tidak bisa diubah lagi
+// Jumlah SO terkunci (permintaan zico 21 Des 2026): sekali tercatat,
+// jumlah part tidak bisa diubah atau dihapus.
 app.post('/api/so/:id/edit', requireAuth, requireAdmin, (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  const countedRaw = req.body.counted;
-  const counted = parseQty(countedRaw);
-  if (countedRaw === undefined || countedRaw === null || String(countedRaw).trim() === '' || isNaN(counted) || counted < 0) {
-    return fail(res, 400, 'Jumlah SO harus angka 0 atau lebih.');
-  }
-  const rec = db.prepare('SELECT * FROM so_records WHERE id = ?').get(id);
-  if (!rec) return fail(res, 404, 'History SO tidak ditemukan.');
-  if (rec.adjusted === 1) return fail(res, 400, 'Catatan ini sudah disesuaikan stoknya, jumlah SO tidak bisa diubah lagi.');
-  const diff = round3(counted - rec.system_stock);
-  db.prepare('UPDATE so_records SET counted = ?, diff = ? WHERE id = ?').run(counted, diff, id);
-  ok(res, { record: soRow(soRecordById(id)) });
+  return fail(res, 403, 'Jumlah SO terkunci, tidak bisa diubah.');
 });
-
-// hapus satu catatan SO; stok yang sudah disesuaikan tetap (tidak dikembalikan)
 app.post('/api/so/:id/delete', requireAuth, requireAdmin, (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  const rec = db.prepare('SELECT * FROM so_records WHERE id = ?').get(id);
-  if (!rec) return fail(res, 404, 'History SO tidak ditemukan.');
-  db.prepare('DELETE FROM so_records WHERE id = ?').run(id);
-  ok(res, { deleted: 1 });
+  return fail(res, 403, 'Catatan SO terkunci, tidak bisa dihapus.');
 });
 
 // ekspor Excel satu sesi SO saja (bukan semua catatan tanggal itu)
@@ -2524,7 +2498,7 @@ app.post('/api/so', requireAuth, requireAdmin, (req, res) => {
   // Barang yang sama sudah diinput pada tanggal SO yang sama — sesi mana
   // pun: DITOLAK dengan peringatan (permintaan user 15 Des 2026, SO
   // tahunan 2 sesi satu tanggal) — jumlah lama tidak diubah, tidak jadi
-  // dobel antar-sesi. Mau mengubah jumlah: tombol Ubah di catatannya.
+  // dobel antar-sesi. Jumlah SO terkunci (v62).
   if (sessionId !== null) {
     const dup = db.prepare(`SELECT r.*, s.title AS session_title FROM so_records r
       LEFT JOIN so_sessions s ON s.id = r.session_id
@@ -2533,7 +2507,7 @@ app.post('/api/so', requireAuth, requireAdmin, (req, res) => {
       const where = dup.session_id === sessionId
         ? 'di SO ini'
         : 'di SO tanggal ini' + (dup.session_title ? ' (sesi "' + dup.session_title + '")' : '');
-      return fail(res, 400, '⚠️ Barang ini sudah diinput ' + where + ' (jumlah SO ' + dup.counted + '). Tidak dicatat lagi supaya tidak dobel — pakai tombol Ubah di catatannya bila jumlahnya mau diganti.');
+      return fail(res, 400, '⚠️ Barang ini sudah diinput ' + where + ' (jumlah SO ' + dup.counted + '). Tidak dicatat lagi supaya tidak dobel — jumlah SO terkunci dan tidak bisa diubah.');
     }
   }
   const r = db.prepare(`INSERT INTO so_records (item_id, date, counted, system_stock, diff, username, adjusted, note, session_id, created_at)
