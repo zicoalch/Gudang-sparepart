@@ -469,7 +469,18 @@ app.use('/api/import/upload', express.raw({ type: '*/*', limit: '25mb' }));
 // ---------- status / setup / auth ----------
 app.get('/api/status', (req, res) => {
   const n = db.prepare('SELECT COUNT(*) c FROM accounts').get().c;
-  ok(res, { setupNeeded: n === 0, loggedIn: !!getSessionAccount(req), embReady: embState === 'ready', embState });
+  // ukuran disk data (db + wal + file lain di folder data, termasuk model foto)
+  let diskBytes = 0;
+  try {
+    const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p); else diskBytes += fs.statSync(p).size;
+    } };
+    walk(path.dirname(DB_PATH));
+  } catch (_) {}
+  let dbBytes = 0;
+  try { dbBytes = fs.statSync(DB_PATH).size; } catch (_) {}
+  ok(res, { setupNeeded: n === 0, loggedIn: !!getSessionAccount(req), embReady: embState === 'ready', embState, diskBytes, dbBytes });
 });
 
 app.post('/api/setup', (req, res) => {
