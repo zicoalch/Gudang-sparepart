@@ -2424,9 +2424,10 @@ function soRecordRow(rec) {
   const adjustBtn = (rec.diff !== 0 && !rec.adjusted && IS_ADMIN)
     ? ' <button class="btn btn-small" data-adjust="' + rec.id + '" data-name="' + esc(rec.item_name) + '" data-counted="' + rec.counted + '">Sesuaikan stok</button>' : '';
   const adjustedTag = rec.adjusted ? ' <span class="muted small">• Sudah disesuaikan</span>' : '';
-  // Jumlah SO terkunci: tidak ada tombol Ubah/Hapus.
+  // Jumlah SO terkunci: tidak ada tombol Ubah; Hapus tetap ada.
   const editBtn = ' <span class="muted small">🔒 Terkunci</span>';
-  const delBtn = '';
+  const delBtn = IS_ADMIN
+    ? ' <button class="btn btn-small" data-del-so="' + rec.id + '" data-name="' + esc(rec.item_name) + '">🗑️ Hapus</button>' : '';
   return '<div class="row"><span class="r-stock">' + fmtQty(rec.counted) + '</span>'
     + '<span class="r-name">' + esc(rec.item_name) + ' ' + badge + '</span>'
     + '<div class="r-sub">' + esc(rec.fd_code || '') + ' • Sistem ' + fmtQty(rec.system_stock) + ' • SO ' + fmtQty(rec.counted) + ' • Selisih ' + diffTxt + adjustedTag + '<br>'
@@ -2565,7 +2566,8 @@ async function loadSo() {
       + '<div class="r-sub">' + fmtDateID(s.date) + ' • dimulai ' + timeOf(s.created_at) + ' WIB'
       + (s.closed_at ? ' • selesai ' + timeOf(s.closed_at) + ' WIB' : '') + ' • ketuk untuk lihat barang'
       + ' <button class="btn btn-small" data-edit-session="' + s.id + '" data-title="' + esc(s.title) + '">✏️ Ubah judul</button>'
-      + ' <span class="muted small">🔒 Terkunci</span></div>'
+      + ' <span class="muted small">🔒 Terkunci</span>'
+      + ' <button class="btn btn-small" data-del-session="' + s.id + '" data-title="' + esc(s.title) + '" data-count="' + s.item_count + '">🗑️ Hapus sesi</button></div>'
       + '<div class="so-session-items hidden" id="so-items-' + s.id + '"></div></div>').join('');
     box.querySelectorAll('[data-edit-session]').forEach((b) => b.addEventListener('click', async (e) => {
       e.stopPropagation();

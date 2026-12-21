@@ -2405,19 +2405,33 @@ app.post('/api/so/sessions/:id/rename', requireAuth, requireAdmin, (req, res) =>
   ok(res, { session: soSessionRow(done, cnt) });
 });
 
-// Sesi SO terkunci (permintaan zico 21 Des 2026): jumlah part yang sudah
-// di-SO tidak boleh berubah — sesi tidak bisa dihapus.
+// hapus satu sesi SO beserta semua barang di dalamnya (menu Hapus tetap
+// ada atas permintaan zico 21 Des 2026 buat coba-coba); stok yang sudah
+// disesuaikan dari catatan SO tetap (tidak dikembalikan)
 app.post('/api/so/sessions/:id/delete', requireAuth, requireAdmin, (req, res) => {
-  return fail(res, 403, 'Sesi SO terkunci, tidak bisa dihapus.');
+  const id = parseInt(req.params.id, 10);
+  const sess = db.prepare('SELECT * FROM so_sessions WHERE id = ?').get(id);
+  if (!sess) return fail(res, 404, 'Sesi SO tidak ditemukan.');
+  const n = withTx(() => {
+    const c = db.prepare('SELECT COUNT(*) c FROM so_records WHERE session_id = ?').get(id).c;
+    db.prepare('DELETE FROM so_records WHERE session_id = ?').run(id);
+    db.prepare('DELETE FROM so_sessions WHERE id = ?').run(id);
+    return c;
+  });
+  ok(res, { deleted: n });
 });
 
 // Jumlah SO terkunci (permintaan zico 21 Des 2026): sekali tercatat,
-// jumlah part tidak bisa diubah atau dihapus.
+// jumlah part tidak bisa diubah. Menu Hapus tetap ada buat coba-coba.
 app.post('/api/so/:id/edit', requireAuth, requireAdmin, (req, res) => {
   return fail(res, 403, 'Jumlah SO terkunci, tidak bisa diubah.');
 });
 app.post('/api/so/:id/delete', requireAuth, requireAdmin, (req, res) => {
-  return fail(res, 403, 'Catatan SO terkunci, tidak bisa dihapus.');
+  const id = parseInt(req.params.id, 10);
+  const rec = db.prepare('SELECT * FROM so_records WHERE id = ?').get(id);
+  if (!rec) return fail(res, 404, 'History SO tidak ditemukan.');
+  db.prepare('DELETE FROM so_records WHERE id = ?').run(id);
+  ok(res, { deleted: 1 });
 });
 
 // ekspor Excel satu sesi SO saja (bukan semua catatan tanggal itu)

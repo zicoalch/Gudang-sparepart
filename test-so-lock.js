@@ -51,17 +51,17 @@ async function waitUp() {
     const edit = await jar.j('/api/so/' + rec.id + '/edit', { counted: 99 });
     check('edit jumlah SO ditolak 403', edit.status === 403, edit.status + ' ' + JSON.stringify(edit.json));
     const del = await jar.j('/api/so/' + rec.id + '/delete', {});
-    check('hapus catatan SO ditolak 403', del.status === 403, del.status + ' ' + JSON.stringify(del.json));
-    const delSess = await jar.j('/api/so/sessions/' + sid + '/delete', {});
-    check('hapus sesi SO ditolak 403', delSess.status === 403, delSess.status + ' ' + JSON.stringify(delSess.json));
+    check('hapus catatan SO tetap bisa (menu Hapus)', del.status === 200, del.status + ' ' + JSON.stringify(del.json));
     const list2 = await jar.req('/api/so?session_id=' + sid);
-    const rec2 = (list2.json.records || [])[0];
-    check('jumlah SO tetap 2 sesudah percobaan ubah/hapus', !!rec2 && rec2.counted === 2);
+    check('catatan terhapus dari history', (list2.json.records || []).length === 0);
+    await jar.j('/api/so', { itemId, counted: 2, date: today, session_id: sid });
     // stok masuk 4 sesudah SO: history SO tetap jumlah & stok sistem saat SO
     await jar.j('/api/items/' + itemId + '/adjust', { qty: 4, kind: 'in', note: 'Stok masuk' });
     const list3 = await jar.req('/api/so?session_id=' + sid);
     const rec3 = (list3.json.records || [])[0];
     check('stok masuk 4 tidak mengubah history SO', !!rec3 && rec3.counted === 2 && rec3.system_stock === 5, JSON.stringify(rec3));
+    const delSess = await jar.j('/api/so/sessions/' + sid + '/delete', {});
+    check('hapus sesi SO tetap bisa (menu Hapus)', delSess.status === 200, delSess.status + ' ' + JSON.stringify(delSess.json));
   } finally {
     server.kill();
   }
