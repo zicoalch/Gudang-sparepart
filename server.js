@@ -2467,7 +2467,7 @@ app.get('/api/so/session/:id/export', requireAuth, requireAdmin, (req, res) => {
   ws['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 24 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Stock Opname');
-  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const buf = XLSX.write(clampWorkbookCells(wb), { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', 'attachment; filename="stock-opname-' + sess.date + '-sesi-' + id + '.xlsx"');
   res.send(buf);
@@ -2561,7 +2561,7 @@ app.get('/api/so/export', requireAuth, requireAdmin, (req, res) => {
   ws['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 24 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Stock Opname');
-  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const buf = XLSX.write(clampWorkbookCells(wb), { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', 'attachment; filename="stock-opname-' + date + '.xlsx"');
   res.send(buf);
@@ -2610,7 +2610,7 @@ app.get('/api/history/export', requireAuth, requireAdmin, (req, res) => {
   ws['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 9 }, { wch: 16 }, { wch: 18 }, { wch: 12 }, { wch: 8 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Pengambilan');
-  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const buf = XLSX.write(clampWorkbookCells(wb), { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', 'attachment; filename="history-pengambilan-' + label + '.xlsx"');
   res.send(buf);
@@ -2664,7 +2664,7 @@ app.get('/api/history/export-sap', requireAuth, requireAdmin, (req, res) => {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'SAP');
   XLSX.utils.book_append_sheet(wb, info, 'Info');
-  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const buf = XLSX.write(clampWorkbookCells(wb), { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', 'attachment; filename="sap-migo-' + date + '.xlsx"');
   res.send(buf);
@@ -2917,7 +2917,7 @@ app.get('/api/template', requireAuth, requireAdmin, (req, res) => {
   const ws = XLSX.utils.aoa_to_sheet([headers]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
-  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const buf = XLSX.write(clampWorkbookCells(wb), { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', 'attachment; filename="template-sparepart.xlsx"');
   res.send(buf);
@@ -2951,7 +2951,7 @@ app.get('/api/items/:id/export', requireAuth, (req, res) => {
   ws['!cols'] = [{ wch: 12 }, { wch: 28 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 16 }, { wch: 18 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Kartu Stok');
-  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const buf = XLSX.write(clampWorkbookCells(wb), { type: 'buffer', bookType: 'xlsx' });
   const safeName = (row.name || 'barang').replace(/[^\w\- ]+/g, '').replace(/\s+/g, '_').slice(0, 50);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', 'attachment; filename="kartu-stok-' + safeName + '.xlsx"');
@@ -3182,16 +3182,52 @@ app.post('/api/search/photo', requireAuth, async (req, res) => {
 // Workbook Excel backup: semua data (barang, riwayat, pinjaman alat,
 // pinjaman supplier, stock opname, tools). Dipakai endpoint .xlsx lama dan
 // sebagai data.xlsx di dalam Backup Lengkap (ZIP, v33).
-// Catatan: foto di Excel tersimpan sebagai data URI di sel, padahal sel
-// Excel maksimal 32.767 karakter — foto asli tidak terbaca utuh dari file
-// Excel. Foto yang utuh ada di folder foto/ pada Backup Lengkap.
+// v65: kolom foto TIDAK lagi berisi data URI — data URI foto normal saja
+// puluhan KB, melewati batas sel Excel 32.767 karakter, sehingga seluruh
+// backup gagal dibuat ("Text length must not exceed 32767 characters").
+// Kolom foto sekarang merujuk nama file foto utuh di dalam ZIP
+// (foto/<Kode FD>-<urutan>.jpg, foto-pengembalian/...). Sebagai pengaman
+// terakhir, semua sel teks lain yang melewati batas dipotong dengan
+// penanda; data utuhnya tetap ada di gudang.db pada ZIP yang sama.
+const EXCEL_CELL_MAX = 32767;
+function photoExtOf(dataUri) {
+  const m = /^data:image\/([a-zA-Z0-9.+-]+);base64,/.exec(String(dataUri || '').trim());
+  if (!m) return null;
+  const mime = m[1].toLowerCase();
+  return (mime === 'jpeg' || mime === 'jpg') ? 'jpg'
+    : mime === 'png' ? 'png'
+    : mime === 'webp' ? 'webp'
+    : mime === 'gif' ? 'gif' : 'jpg';
+}
+function photoFileRef(dataUri, dir, base) {
+  if (!dataUri) return '';
+  const ext = photoExtOf(dataUri);
+  if (!ext) return '(foto tidak terbaca — lihat gudang.db)';
+  return dir + '/' + base + '.' + ext;
+}
+function clampWorkbookCells(wb) {
+  const marker = '…[dipotong di Excel — data utuh di gudang.db]';
+  for (const name of wb.SheetNames) {
+    const ws = wb.Sheets[name];
+    for (const addr of Object.keys(ws)) {
+      if (addr[0] === '!') continue;
+      const cell = ws[addr];
+      if (cell && typeof cell.v === 'string' && cell.v.length > EXCEL_CELL_MAX) {
+        cell.v = cell.v.slice(0, EXCEL_CELL_MAX - marker.length) + marker;
+        if (typeof cell.w === 'string') delete cell.w;
+      }
+    }
+  }
+  return wb;
+}
 function buildBackupWorkbook() {
   const wb = XLSX.utils.book_new();
 
   const items = db.prepare('SELECT * FROM items ORDER BY id ASC').all();
-  const itemsAoa = [['ID', 'Nama', 'Kode FD', 'Barcode', 'Stok', 'Satuan', 'Rak', 'Shelf', 'Jolly Box', 'Kategori', 'Catatan', 'Foto (data URI)', 'Dibuat', 'Diubah']];
+  const itemsAoa = [['ID', 'Nama', 'Kode FD', 'Barcode', 'Stok', 'Satuan', 'Rak', 'Shelf', 'Jolly Box', 'Kategori', 'Catatan', 'Foto utama (file di ZIP)', 'Dibuat', 'Diubah']];
   for (const it of items) {
-    itemsAoa.push([it.id, it.name, it.fd_code || '', it.barcode || '', it.stock, it.unit || '', it.rack || '', it.shelf || '', it.jolly_box || '', it.category || '', it.notes || '', it.photo || '', it.created_at || '', it.updated_at || '']);
+    const fotoRef = photoFileRef(it.photo, 'foto', sanitizeFileBase(it.fd_code, 'barang-' + it.id) + '-1');
+    itemsAoa.push([it.id, it.name, it.fd_code || '', it.barcode || '', it.stock, it.unit || '', it.rack || '', it.shelf || '', it.jolly_box || '', it.category || '', it.notes || '', fotoRef, it.created_at || '', it.updated_at || '']);
   }
   const wsItems = XLSX.utils.aoa_to_sheet(itemsAoa);
   wsItems['!cols'] = [{ wch: 6 }, { wch: 34 }, { wch: 14 }, { wch: 16 }, { wch: 8 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 24 }, { wch: 20 }, { wch: 20 }, { wch: 20 }];
@@ -3200,9 +3236,10 @@ function buildBackupWorkbook() {
   // v32: semua foto barang (sheet Barang hanya memuat foto utama)
   const allPhotos = db.prepare(`SELECT p.id, p.item_id, p.sort, p.photo, i.name AS item_name, i.fd_code
     FROM item_photos p JOIN items i ON i.id = p.item_id ORDER BY p.item_id ASC, p.sort ASC, p.id ASC`).all();
-  const photosAoa = [['ID Foto', 'ID Barang', 'Kode FD', 'Nama Sparepart', 'Urutan', 'Foto (data URI)']];
+  const photosAoa = [['ID Foto', 'ID Barang', 'Kode FD', 'Nama Sparepart', 'Urutan', 'Foto (file di ZIP)']];
   for (const p of allPhotos) {
-    photosAoa.push([p.id, p.item_id, p.fd_code || '', p.item_name || '', p.sort + 1, p.photo || '']);
+    const fotoRef = photoFileRef(p.photo, 'foto', sanitizeFileBase(p.fd_code, 'barang-' + p.item_id) + '-' + (p.sort + 1));
+    photosAoa.push([p.id, p.item_id, p.fd_code || '', p.item_name || '', p.sort + 1, fotoRef]);
   }
   const wsPhotos = XLSX.utils.aoa_to_sheet(photosAoa);
   wsPhotos['!cols'] = [{ wch: 9 }, { wch: 10 }, { wch: 14 }, { wch: 34 }, { wch: 8 }, { wch: 20 }];
@@ -3220,9 +3257,9 @@ function buildBackupWorkbook() {
 
   const loans = db.prepare(`SELECT l.*, t.name AS tool_name FROM loans l
     LEFT JOIN tools t ON t.id = l.tool_id ORDER BY l.id ASC`).all();
-  const loansAoa = [['ID', 'Tool', 'Jumlah', 'Peminjam', 'Dipinjam oleh', 'Mesin', 'Dipinjam', 'Jatuh tempo', 'Dikembalikan', 'Dikembalikan oleh', 'Status', 'Foto pengembalian (data URI)']];
+  const loansAoa = [['ID', 'Tool', 'Jumlah', 'Peminjam', 'Dipinjam oleh', 'Mesin', 'Dipinjam', 'Jatuh tempo', 'Dikembalikan', 'Dikembalikan oleh', 'Status', 'Foto pengembalian (file di ZIP)']];
   for (const l of loans) {
-    loansAoa.push([l.id, l.tool_name || '', l.qty, l.borrower || '', l.borrowed_by || '', l.machine || '', l.borrowed_at || '', l.due_at || '', l.returned_at || '', l.returned_by || '', l.status || '', l.return_photo || '']);
+    loansAoa.push([l.id, l.tool_name || '', l.qty, l.borrower || '', l.borrowed_by || '', l.machine || '', l.borrowed_at || '', l.due_at || '', l.returned_at || '', l.returned_by || '', l.status || '', photoFileRef(l.return_photo, 'foto-pengembalian', 'pinjaman-alat-' + l.id)]);
   }
   const wsLoans = XLSX.utils.aoa_to_sheet(loansAoa);
   wsLoans['!cols'] = [{ wch: 6 }, { wch: 24 }, { wch: 8 }, { wch: 18 }, { wch: 18 }, { wch: 16 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 20 }];
@@ -3230,9 +3267,9 @@ function buildBackupWorkbook() {
 
   const sloans = db.prepare(`SELECT s.*, i.name AS item_name, i.fd_code FROM supplier_loans s
     LEFT JOIN items i ON i.id = s.item_id ORDER BY s.id ASC`).all();
-  const sloansAoa = [['ID', 'Kode FD', 'Nama Sparepart', 'Nama manual', 'Kode manual', 'Jumlah', 'Supplier', 'Tujuan', 'Dibawa oleh', 'Dibawa', 'Kembali', 'Dikembalikan oleh', 'Status', 'Foto pengembalian (data URI)']];
+  const sloansAoa = [['ID', 'Kode FD', 'Nama Sparepart', 'Nama manual', 'Kode manual', 'Jumlah', 'Supplier', 'Tujuan', 'Dibawa oleh', 'Dibawa', 'Kembali', 'Dikembalikan oleh', 'Status', 'Foto pengembalian (file di ZIP)']];
   for (const s of sloans) {
-    sloansAoa.push([s.id, s.fd_code || '', s.item_name || '', s.manual_name || '', s.manual_code || '', s.qty, s.supplier || '', s.purpose || '', s.taken_by || '', s.taken_at || '', s.returned_at || '', s.returned_by || '', s.status || '', s.return_photo || '']);
+    sloansAoa.push([s.id, s.fd_code || '', s.item_name || '', s.manual_name || '', s.manual_code || '', s.qty, s.supplier || '', s.purpose || '', s.taken_by || '', s.taken_at || '', s.returned_at || '', s.returned_by || '', s.status || '', photoFileRef(s.return_photo, 'foto-pengembalian', 'pinjaman-supplier-' + s.id)]);
   }
   const wsSloans = XLSX.utils.aoa_to_sheet(sloansAoa);
   wsSloans['!cols'] = [{ wch: 6 }, { wch: 14 }, { wch: 34 }, { wch: 24 }, { wch: 14 }, { wch: 8 }, { wch: 18 }, { wch: 10 }, { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 20 }];
@@ -3256,7 +3293,7 @@ function buildBackupWorkbook() {
   wsTools['!cols'] = [{ wch: 6 }, { wch: 30 }, { wch: 20 }, { wch: 16 }];
   XLSX.utils.book_append_sheet(wb, wsTools, 'Tools');
 
-  return wb;
+  return clampWorkbookCells(wb);
 }
 
 app.get('/api/admin/backup', requireAuth, requireAdmin, (req, res) => {
@@ -3408,7 +3445,7 @@ function buildBackupReadme(counts, photoFiles, returnFiles, skipped) {
     '- gudang.db — salinan utuh database aplikasi (barang, stok, riwayat, pinjaman, stock opname, akun).',
     '- foto/ — semua foto barang sebagai file gambar terpisah (' + photoFiles + ' file). Nama file: <Kode FD>-<urutan>.jpg.',
     '- foto-pengembalian/ — foto bukti pengembalian pinjaman (' + returnFiles + ' file).',
-    '- data.xlsx — data dalam bentuk Excel untuk dibaca/diperiksa. Foto di dalam Excel tidak terbaca utuh; foto utuhnya ada di folder foto/.',
+    '- data.xlsx — data dalam bentuk Excel untuk dibaca/diperiksa. Kolom foto di Excel merujuk nama file foto utuh di folder foto/ dan foto-pengembalian/ pada ZIP ini.',
     '- README.txt — penjelasan ini.',
     '',
     'Jumlah data saat backup dibuat:',
